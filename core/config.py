@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     kafka_bootstrap_servers: str = "localhost:9092"
     redis_url: str = "redis://localhost:6379/0"
 
+    roboflow_api_key: SecretStr = SecretStr("")
+
     @property
     def data_path(self) -> Path:
         """Absolute data directory (relative paths resolve against the project root)."""

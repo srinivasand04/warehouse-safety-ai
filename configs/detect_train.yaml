@@ -1,0 +1,19 @@
+# YOLO fine-tuning config. CLI flags in vision.detect.train override these.
+
+model: yolo11s.pt              # COCO-pretrained start point; yolo11n.pt = faster, less accurate
+data: processed/detect/data.yaml   # relative to DATA_DIR
+target_map50: 0.80             # Step 1 goal, checked on the held-out test split
+
+train:
+  epochs: 60
+  imgsz: 640
+  batch: 16                    # -1 = auto-fit GPU memory (GPU only)
+  device: auto                 # auto | cpu | 0 (first CUDA GPU)
+  patience: 15                 # early stop if val mAP does not improve for N epochs
+  workers: 4
+  seed: 42
+  cos_lr: true
+  close_mosaic: 10             # turn off mosaic augmentation for the last N epochs
+  project: runs/detect         # relative to project root (gitignored)
+  name: safefloor_v1
+  exist_ok: false

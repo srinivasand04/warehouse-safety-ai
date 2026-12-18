@@ -1,0 +1,43 @@
+# Detection dataset: several Roboflow Universe datasets merged into one YOLO dataset.
+#
+# Every source class must appear in its class_map: map it to a target class, or to
+# null to drop it. Classes mapped to something not in target_classes are dropped too.
+# This makes every labelling decision explicit and reviewable.
+
+# Order = class ids (0, 1, ...). Do not reorder after training.
+# Only person + forklift for now: two of the three sources have pallets in the image but
+# do not label them, which would teach the model that pallets are background.
+target_classes: [person, forklift]
+
+raw_dir: raw/roboflow          # relative to DATA_DIR
+out_dir: processed/detect      # relative to DATA_DIR
+export_format: yolov8          # Roboflow export format (YOLO txt labels)
+
+dedup:
+  enabled: true
+  hamming_threshold: 4         # dHash bits; <= 4 means near-identical image
+
+sources:
+  - name: fk6k
+    workspace: yolov8-ahep3
+    project: forklift-uo0vm-cb0w4
+    version: 1
+    license: Public Domain
+    url: https://universe.roboflow.com/yolov8-ahep3/forklift-uo0vm-cb0w4
+    class_map: {forklift: forklift, person: person}
+
+  - name: fpt
+    workspace: luzuko
+    project: forklift-person-trucks-detector
+    version: 1
+    license: CC BY 4.0
+    url: https://universe.roboflow.com/luzuko/forklift-person-trucks-detector
+    class_map: {forklift: forklift, person: person, truck: null}
+
+  - name: pnp
+    workspace: pallets-and-people
+    project: pallets-people
+    version: 3
+    license: MIT
+    url: https://universe.roboflow.com/pallets-and-people/pallets-people
+    class_map: {forklift: forklift, person: person, pallet: pallet, palletjack: null}
