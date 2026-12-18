@@ -1,0 +1,19 @@
+# Sample videos for development. Files land in data/raw/videos/ (gitignored).
+#
+# Pick a free-licensed warehouse/forklift clip (e.g. Pexels or Mixkit), paste its
+# direct download URL below, and optionally its sha256 to verify the download.
+# Prefer a fixed, elevated CCTV-like camera angle: that is what Steps 2-3 assume.
+videos_dir: raw/videos
+
+samples:
+  - name: warehouse_sample.mp4
+    url: ""          # TODO: paste a direct .mp4 URL here
+    sha256: ""       # optional
+
+# Always generated offline; used by smoke tests and CI.
+synthetic:
+  name: synthetic_crossing.mp4
+  num_frames: 150
+  fps: 30
+  width: 1280
+  height: 720
