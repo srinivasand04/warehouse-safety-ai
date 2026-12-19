@@ -7,7 +7,7 @@ name = "safefloor-ai"
 version = "0.0.1"
 description = "Warehouse SafetyAI: predict worker-forklift collisions from CCTV video."
 readme = "README.md"
-requires-python = ">=3.11,<3.12"
+requires-python = ">=3.11"   # dev: 3.11 locally; Colab currently ships 3.13
 dependencies = [
     "numpy>=1.26,<3",
     "opencv-python>=4.9",          # not -headless: Ultralytics (Step 1) depends on opencv-python
