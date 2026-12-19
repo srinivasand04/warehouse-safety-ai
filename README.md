@@ -77,16 +77,58 @@ from train. Sources and licenses are in [`configs/detect_data.yaml`](configs/det
    python -m vision.detect.predict data/raw/videos/warehouse_sample.mp4
    ```
 
+## Step 2: Tracking + floor map
+
+```
+frame → detector (YOLO) → ByteTrack IDs → foot point (box bottom-centre)
+      → homography → floor position (m) → 1 s least-squares fit → speed (m/s), heading
+```
+
+| Module | Role |
+|---|---|
+| [`vision/geometry/homography.py`](vision/geometry/homography.py) | `GroundPlane` (pixels ↔ meters) from ≥ 4 measured floor points (RANSAC) or an NVIDIA calibration file; `FloorMap` for the top-down plan |
+| [`vision/track/detector.py`](vision/track/detector.py) | Any Ultralytics model → our classes via a `class_map` |
+| [`vision/track/pipeline.py`](vision/track/pipeline.py) | Detect → track → map → kinematics; emits one `TrackRecord` per object per frame |
+| [`vision/track/kinematics.py`](vision/track/kinematics.py) | Smoothed position, velocity, speed, heading |
+| [`vision/track/visualize.py`](vision/track/visualize.py) | Annotated frames, live mini-map inset, top-down trajectory plot |
+| [`configs/track.yaml`](configs/track.yaml) | Video, detector, tracker, calibration, output settings |
+
+The demo clip is `Camera_0025` from NVIDIA PhysicalAI-SmartSpaces `Warehouse_001`: a fixed
+camera with a forklift moving among workers.
+
+```powershell
+python -m vision.track.run --duration 20 --stride 2
+```
+
+Outputs in `outputs/track/Camera_0025/`: `tracks.csv` (one row per object per frame:
+id, class, box, floor x/y in m, vx/vy, speed, heading), `annotated.mp4` (IDs, speeds,
+trails, live mini-map), `trajectories.png` (top-down plot on the floor plan) and
+`summary.json` (per-class track counts and speeds).
+
+Until the Step 1 detector is trained, a COCO model stands in (person → person,
+truck/car → forklift). Switch with `--weights runs/detect/safefloor_v1/weights/best.pt`.
+
+**Your own camera:** measure ≥ 4 floor points (tile corners, lane marks) in pixels and in
+meters, and set `calibration.type: points` in `configs/track.yaml`.
+
 ## Roadmap
 
 - [x] **0. Setup:** repo, Docker Compose infra, sample video, video→frames smoke test
 - [ ] **1. Detect:** fine-tune YOLO on forklift/person data (target mAP50 ≥ 0.8)
-- [ ] **2. Track + floor map:** ByteTrack + homography, top-down trajectories
+- [x] **2. Track + floor map:** ByteTrack + homography, top-down trajectories
 - [ ] **3. Rule-based MVP:** TTC < 2 s alerts, danger zones, annotated demo video
 - [ ] **4. Forecast:** GAT+GRU, beat constant-velocity on ADE/FDE
 - [ ] **5. Streaming + dashboard:** Kafka, FastAPI WebSocket, React live map, Grafana
 - [ ] **6. Edge + MLOps:** ONNX, MLflow, CI, ≥ 15 FPS
 - [ ] **7. Ship:** diagram, metrics, demo GIF
+
+## Data credits
+
+- **NVIDIA PhysicalAI-SmartSpaces** (CC BY 4.0), synthetic multi-camera warehouse video with
+  calibration: <https://huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces>. Please cite
+  the papers listed on the dataset page (arXiv 2404.09432 and 2412.00692).
+- Roboflow Universe detection datasets: see [`configs/detect_data.yaml`](configs/detect_data.yaml)
+  for each source and its license.
 
 ## Rules of the repo
 

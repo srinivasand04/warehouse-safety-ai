@@ -1,0 +1,56 @@
+# Step 2: detect -> track -> floor map. Run: python -m vision.track.run
+# Paths are relative to DATA_DIR unless absolute (or an rtsp:// URL for `source`).
+
+source: raw/smartspaces/Warehouse_001/Camera_0025.mp4
+start_s: 0          # skip the first N seconds
+duration_s: 20      # process N seconds (null = whole video)
+stride: 1           # process every frame: tracking needs consecutive frames
+
+target_classes: [person, forklift]
+
+detector:
+  # Until Step 1 training finishes we use a COCO model as a stand-in. COCO has no
+  # forklift class, so trucks/cars are mapped to forklift. After training switch to:
+  #   weights: runs/detect/safefloor_v1/weights/best.pt   (relative to project root)
+  #   class_map: {person: person, forklift: forklift}
+  weights: yolo11s.pt
+  class_map: {person: person, truck: forklift, car: forklift}
+  conf: 0.15        # low on purpose: ByteTrack uses low-score boxes to keep tracks alive
+  imgsz: 640
+  device: auto
+
+tracker:            # trackers.ByteTrackTracker
+  lost_track_buffer: 60             # frames a lost track survives (2 s @ 30 fps), for occlusions
+  track_activation_threshold: 0.4   # min score to START a new track
+  minimum_consecutive_frames: 3     # frames before an ID is confirmed (kills flicker)
+  minimum_iou_threshold: 0.1
+  high_conf_det_threshold: 0.5      # first-stage matching uses boxes above this
+
+calibration:
+  type: nvidia                      # nvidia | points
+  file: raw/smartspaces/Warehouse_001/calibration.json
+  camera_id: Camera_0025
+  floor_map: raw/smartspaces/Warehouse_001/map.png
+  # Walkable floor (x_min, x_max, y_min, y_max) in meters, read off map.png. Points outside
+  # (behind walls) are impossible and dropped. null = no limit.
+  floor_bounds_m: [-9.5, 9.0, -15.0, 10.5]
+  # For your own camera, measure >= 4 floor points and use:
+  # type: points
+  # image_points: [[412, 980], [1510, 965], [1180, 610], [690, 615]]   # pixels
+  # world_points: [[0, 0], [6, 0], [6, 10], [0, 10]]                   # meters
+
+kinematics:             # constant-velocity Kalman filter (vision/track/kinematics.py)
+  accel_std: 1.0          # m/s^2 random acceleration; higher = reacts faster, noisier
+  stationary_speed: 0.15  # m/s; below this heading is undefined
+  max_speed: 6.0          # m/s fallback limit
+  max_speed_by_class: {person: 3.0, forklift: 6.0}
+  gate_chi2: 9.21         # Mahalanobis outlier gate (99%, 2 dof)
+  max_rejections: 15      # consecutive rejected jumps before re-initialising the track
+
+pixel_std: [5.0, 10.0]    # foot-point jitter (u, v) in px -> floor noise via homography Jacobian (tuned on Camera_0025)
+
+output:
+  dir: outputs/track      # relative to project root; a sub-folder per video
+  video: true
+  minimap: true
+  min_track_duration_s: 1.0

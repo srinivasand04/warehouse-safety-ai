@@ -65,3 +65,10 @@ def test_invalid_stride_raises(synthetic_video: Path) -> None:
 def test_stream_detection() -> None:
     assert is_stream("rtsp://cam1.local:554/stream")
     assert not is_stream("data/raw/videos/a.mp4")
+
+
+def test_start_offset(synthetic_video: Path) -> None:
+    with VideoReader(synthetic_video) as vr:
+        frames = list(vr.frames(start=10, stride=5))
+    assert [f.index for f in frames] == [10, 15, 20, 25]
+    assert frames[0].timestamp_s == pytest.approx(1.0)

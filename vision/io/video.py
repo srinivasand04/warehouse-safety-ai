@@ -96,14 +96,20 @@ class VideoReader:
             frame_count=count if count > 0 else -1,
         )
 
-    def frames(self, *, stride: int = 1, max_frames: int | None = None) -> Iterator[Frame]:
-        """Yield every `stride`-th frame, up to `max_frames` yielded frames."""
+    def frames(
+        self, *, stride: int = 1, max_frames: int | None = None, start: int = 0
+    ) -> Iterator[Frame]:
+        """Yield every `stride`-th frame from frame `start`, up to `max_frames` yielded frames."""
         if stride < 1:
             raise ValueError("stride must be >= 1")
+        if start < 0:
+            raise ValueError("start must be >= 0")
         fps = self.info.fps
-        idx = yielded = 0
+        if start:
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+        idx, yielded = start, 0
         while max_frames is None or yielded < max_frames:
-            if idx % stride == 0:
+            if (idx - start) % stride == 0:
                 ok, img = self.cap.read()
                 if not ok:
                     break
