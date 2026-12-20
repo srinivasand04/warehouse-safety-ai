@@ -224,7 +224,7 @@ def test_relabel_refuses_same_output_dir(tmp_path: Path) -> None:
         relabel(_cfg(tmp_path, out_dir=tmp_path / "src"), FakeTeacher({}))
 
 
-def test_yolo_teacher_halves_batch_on_out_of_memory() -> None:
+def test_yolo_teacher_batches_and_halves_on_out_of_memory() -> None:
     torch = pytest.importorskip("torch")
     from vision.detect.relabel import YoloTeacher
 
@@ -236,18 +236,23 @@ def test_yolo_teacher_halves_batch_on_out_of_memory() -> None:
         boxes = Boxes()
 
     class FakeModel:
+        """Like Ultralytics: a list is one batch, whatever kw["batch"] says."""
+
         def __init__(self) -> None:
-            self.batches: list[int] = []
+            self.sizes: list[int] = []
 
         def predict(self, paths, stream, **kw):
-            self.batches.append(kw["batch"])
-            if kw["batch"] > 2:
+            self.sizes.append(len(paths))
+            if len(paths) > 2:
                 raise torch.OutOfMemoryError("CUDA out of memory")
             return (Res() for _ in paths)
 
     teacher = YoloTeacher.__new__(YoloTeacher)
     teacher.model = FakeModel()
-    teacher.kw = {"batch": 8}
-    out = list(teacher([Path("a.jpg"), Path("b.jpg")]))
-    assert teacher.model.batches == [8, 4, 2]
-    assert len(out) == 2 and out[0][2].tolist() == [1.0]
+    teacher.kw = {"batch": 4}
+    paths = [Path(f"{i}.jpg") for i in range(7)]
+    out = list(teacher(paths))
+    assert [p for p, _, _ in out] == paths  # every image once, in order
+    assert teacher.model.sizes[0] == 4  # never more than `batch` images per call
+    assert max(teacher.model.sizes[1:]) <= 2  # after the OOM, batch 2 for the rest
+    assert teacher.kw["batch"] == 2

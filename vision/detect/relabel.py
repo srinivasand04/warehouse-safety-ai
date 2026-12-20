@@ -190,31 +190,33 @@ class YoloTeacher:
             self.kw["quantize" if "quantize" in DEFAULT_CFG_DICT else "half"] = 16
 
     def _predict(self, part: Sequence[Path]) -> list[tuple[np.ndarray, np.ndarray]]:
-        """Predict one chunk; on CUDA out-of-memory, halve the batch and retry."""
+        """Predict one batch of images; on CUDA out-of-memory, halve the batch and retry."""
         import torch
 
-        while True:
-            try:
-                out = []
-                for res in self.model.predict([str(p) for p in part], stream=True, **self.kw):
-                    b = res.boxes
-                    out.append(
-                        (b.xyxy.cpu().numpy().astype(float), b.conf.cpu().numpy().astype(float))
-                    )
-                return out
-            except torch.OutOfMemoryError:
-                if self.kw["batch"] <= 1:
-                    raise
-                torch.cuda.empty_cache()
-                self.kw["batch"] = max(1, self.kw["batch"] // 2)
-                logger.warning("GPU out of memory; retrying with batch=%d", self.kw["batch"])
+        try:
+            # A Python list is loaded as ONE batch whatever `batch` says, so the caller
+            # must pass at most `batch` images here.
+            out = []
+            for res in self.model.predict([str(p) for p in part], stream=True, **self.kw):
+                b = res.boxes
+                out.append((b.xyxy.cpu().numpy().astype(float), b.conf.cpu().numpy().astype(float)))
+            return out
+        except torch.OutOfMemoryError:
+            if len(part) <= 1:
+                raise
+            torch.cuda.empty_cache()
+            self.kw["batch"] = max(1, len(part) // 2)
+            logger.warning("GPU out of memory; retrying with batch=%d", self.kw["batch"])
+            half = len(part) // 2
+            return self._predict(part[:half]) + self._predict(part[half:])
 
     def __call__(self, paths: Sequence[Path]) -> Iterator[tuple[Path, np.ndarray, np.ndarray]]:
-        chunk = 256  # feed the predictor in pieces so a retry repeats little work
-        for i in range(0, len(paths), chunk):
-            part = paths[i : i + chunk]
+        i = 0
+        while i < len(paths):
+            part = paths[i : i + self.kw["batch"]]
             for path, (boxes, conf) in zip(part, self._predict(part), strict=True):
                 yield path, boxes, conf
+            i += len(part)
 
 
 # --------------------------------------------------------------------------- run
