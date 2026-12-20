@@ -1,0 +1,21 @@
+# Pseudo-labelling of missing people (python -m vision.detect.relabel).
+# A large COCO model ("teacher") finds people the dataset forgot to label.
+
+src_dir: processed/detect        # relative to DATA_DIR; left unchanged
+out_dir: processed/detect_v2     # rebuilt from scratch on each run
+
+teacher: yolo11x.pt              # biggest COCO YOLO = best recall; ~3 min for 6.5k images on a T4
+imgsz: 960                       # larger input finds small, distant people
+batch: 16
+device: auto
+
+conf_add: 0.5                    # unmatched teacher person >= 0.5 -> added as a label
+conf_doubt: 0.25                 # unmatched person in [0.25, 0.5) -> doubtful
+match_iou: 0.4                   # teacher box counts as already labelled if IoU >= 0.4
+min_box_px: 8                    # skip boxes thinner than this (noise, not trainable)
+doubtful: mask                   # mask = grey out doubtful people (labels are protected) | drop | keep
+
+# Splits to relabel. The test split is included so the score is not measured against
+# the same missing labels; compare v1 and v2 on this new test split.
+splits: [train, val, test]
+samples: 24                      # review images (green = label, red = added, yellow = doubtful)

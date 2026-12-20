@@ -41,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fine-tune YOLO for person/forklift detection.")
     parser.add_argument("--config", default="configs/detect_train.yaml")
     parser.add_argument("--model", help="Override starting weights, e.g. yolo11n.pt")
+    parser.add_argument(
+        "--data", help="Dataset yaml relative to DATA_DIR, e.g. processed/detect_v2/data.yaml"
+    )
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--imgsz", type=int)
     parser.add_argument("--batch", type=int)
@@ -52,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
     setup_logging(settings.log_level)
     cfg = load_yaml(args.config)
-    data_yaml = settings.data_path / cfg["data"]
+    data_yaml = settings.data_path / (args.data or cfg["data"])
     if not data_yaml.exists():
         logger.error("%s not found. Run: python -m vision.detect.prepare_dataset", data_yaml)
         return 1

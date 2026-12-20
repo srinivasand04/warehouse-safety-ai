@@ -100,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("weights")
     parser.add_argument("--config", default="configs/detect_train.yaml")
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
+    parser.add_argument("--data", help="Dataset yaml relative to DATA_DIR (default: from config)")
     parser.add_argument("--out", type=Path, help="Write metrics JSON here")
     args = parser.parse_args(argv)
 
@@ -108,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_yaml(args.config)
     metrics = evaluate(
         args.weights,
-        settings.data_path / cfg["data"],
+        settings.data_path / (args.data or cfg["data"]),
         split=args.split,
         imgsz=cfg["train"]["imgsz"],
         device=cfg["train"]["device"],

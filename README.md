@@ -86,6 +86,33 @@ rising at the last epoch.
 no labels, so likely unlabeled people were learned as background, plus a real-to-synthetic
 domain gap. Until v2 fixes the data, Steps 2-3 use the COCO model as the detector.
 
+### Step 1b: Fill in missing person labels (pseudo-labelling)
+
+`vision/detect/relabel.py` runs a large COCO model (`yolo11x`, the "teacher") on every
+image and compares its person boxes with the labels:
+
+| Teacher box | Action |
+|---|---|
+| Overlaps a labelled person (IoU ≥ 0.4) | Nothing: already labelled |
+| No label, confidence ≥ 0.5 | Added as a new person label |
+| No label, confidence 0.25–0.5 | Greyed out in the image (YOLO has no "ignore" box); pixels inside any kept label are never touched |
+| Below 0.25 or under 8 px | Ignored |
+
+The output is a new dataset `data/processed/detect_v2/` (v1's data is untouched) with
+`relabel_report.json`, which gives each source's missing-label rate, and `review/` images
+(green = label, red = added, yellow = greyed out). Forklifts are not a COCO class, so
+missing forklift labels can't be fixed this way. Settings: [`configs/relabel.yaml`](configs/relabel.yaml).
+
+```powershell
+python -m vision.detect.relabel --audit-only     # report only
+python -m vision.detect.relabel                  # write detect_v2
+python -m vision.detect.train --data processed/detect_v2/data.yaml --name safefloor_v2 --epochs 100
+python -m vision.detect.evaluate runs/detect/safefloor_v1/weights/best.pt --data processed/detect_v2/data.yaml
+```
+
+In Colab, run the "Step 1b" cells of the notebook. The test split is relabelled too, so
+compare v1 and v2 on the new test split, not on v1's numbers.
+
 ## Step 2: Tracking + floor map
 
 ```
