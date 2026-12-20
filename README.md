@@ -113,6 +113,10 @@ python -m vision.detect.evaluate runs/detect/safefloor_v1/weights/best.pt --data
 In Colab, run the "Step 1b" cells of the notebook. The test split is relabelled too, so
 compare v1 and v2 on the new test split, not on v1's numbers.
 
+On Kaggle, use `notebooks/02_train_v2_kaggle.ipynb` with **Save & Run All (Commit)**. It runs
+with the browser closed and keeps the run in the version's Output tab. If training stops,
+`--resume` continues from `last.pt`.
+
 ## Step 2: Tracking + floor map
 
 ```

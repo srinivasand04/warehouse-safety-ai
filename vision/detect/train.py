@@ -2,6 +2,7 @@
 
     python -m vision.detect.train                                 # full run (use a GPU)
     python -m vision.detect.train --epochs 1 --fraction 0.05 --imgsz 320 --name smoke  # CPU check
+    python -m vision.detect.train --name safefloor_v2 --resume    # continue from last.pt
 
 After training, best.pt is evaluated on the held-out test split and metrics.json is
 written next to the weights.
@@ -37,6 +38,12 @@ def build_train_args(
     return args
 
 
+def find_last_checkpoint(train_args: dict[str, Any]) -> Path | None:
+    """Return runs/<project>/<name>/weights/last.pt if an unfinished run left one."""
+    last = Path(train_args["project"]) / train_args["name"] / "weights" / "last.pt"
+    return last if last.exists() else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fine-tune YOLO for person/forklift detection.")
     parser.add_argument("--config", default="configs/detect_train.yaml")
@@ -50,6 +57,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device")
     parser.add_argument("--fraction", type=float, help="Train on this fraction of train images")
     parser.add_argument("--name", help="Run name under runs/detect/")
+    parser.add_argument("--project", help="Folder for runs, e.g. /kaggle/working/runs")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue the run named --name from its last.pt if one exists",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -67,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         "device": args.device,
         "fraction": args.fraction,
         "name": args.name,
+        "project": args.project,
     }
     train_args = build_train_args(cfg, data_yaml, overrides)
     if train_args["device"] == "cpu":
@@ -78,9 +92,17 @@ def main(argv: list[str] | None = None) -> int:
     from ultralytics import YOLO
 
     model_name = args.model or cfg["model"]
-    logger.info("Training %s with %s", model_name, train_args)
-    model = YOLO(model_name)
-    model.train(**train_args)
+    last = find_last_checkpoint(train_args) if args.resume else None
+    if last is not None:
+        logger.info("Resuming from %s", last)
+        model = YOLO(str(last))
+        model.train(resume=True)
+    else:
+        if args.resume:
+            logger.info("No last.pt to resume from; starting a new run")
+        logger.info("Training %s with %s", model_name, train_args)
+        model = YOLO(model_name)
+        model.train(**train_args)
 
     save_dir = Path(model.trainer.save_dir)
     best = save_dir / "weights" / "best.pt"
