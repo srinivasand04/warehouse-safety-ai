@@ -77,6 +77,15 @@ from train. Sources and licenses are in [`configs/detect_data.yaml`](configs/det
    python -m vision.detect.predict data/raw/videos/warehouse_sample.mp4
    ```
 
+**Result v1** (yolo11s, 60 epochs, T4): test mAP50 **0.788** (target 0.80), mAP50-95 0.499,
+precision 0.82, recall 0.77; AP50 forklift 0.873, person 0.703. Validation mAP was still
+rising at the last epoch.
+
+**Known issue.** On the NVIDIA warehouse camera v1 finds forklifts but almost no people
+(max person confidence 0.14-0.27 where COCO YOLO gives ~0.9). 69% of training images have
+no labels, so likely unlabeled people were learned as background, plus a real-to-synthetic
+domain gap. Until v2 fixes the data, Steps 2-3 use the COCO model as the detector.
+
 ## Step 2: Tracking + floor map
 
 ```
@@ -111,12 +120,54 @@ truck/car → forklift). Switch with `--weights runs/detect/safefloor_v1/weights
 **Your own camera:** measure ≥ 4 floor points (tile corners, lane marks) in pixels and in
 meters, and set `calibration.type: points` in `configs/track.yaml`.
 
+## Step 3: Rule-based risk engine (TTC + danger zones)
+
+```
+tracks.csv -> drop forklift drivers -> radius graph (person-forklift pairs)
+           -> TTC / distance to an active forklift, people in danger zones
+           -> debounced alerts -> alerts.json + demo video + timeline
+```
+
+| Module | What it does |
+|---|---|
+| `risk/graph.py` | Radius graph (k-d tree) with a k-nearest cap: only nearby pairs are checked |
+| `risk/ttc.py` | Time-to-collision and closest approach for two moving discs |
+| `risk/zones.py` | Floor-polygon danger zones, point-in-polygon by ray casting |
+| `risk/engine.py` | `RiskEngine` (per-frame hazards) and `AlertManager` (open / escalate / close) |
+| `risk/run.py` | CLI: alerts, `hazards.csv`, `demo.mp4`, `timeline.png`, `summary.json` |
+
+Rules (all in `configs/risk.yaml`):
+
+| Rule | WARNING | CRITICAL |
+|---|---|---|
+| TTC to an active forklift | < 2 s | < 1 s |
+| Distance to an active forklift | < 3 m | < 1.8 m |
+| Person in a danger zone | inside | inside while an active forklift is there too |
+
+Noise handling learned from the real clip:
+- **Active forklift** = mean speed over 0.5 s ≥ 0.5 m/s, held for 2 s after it stops
+  (a forklift that brakes next to someone is a near-miss; a parked one is not, and a
+  parked forklift's speed jitter does not count as moving).
+- **Operator filter**: a "person" inside a forklift box in ≥ 80% of ≥ 15 frames is the
+  driver. Until then people are treated as pedestrians (fail safe).
+- **Debounce**: a hazard must last 0.3 s (gaps ≤ 0.3 s tolerated) to open an alert and
+  be gone 1 s to close it.
+
+```powershell
+python -m vision.track.run --duration 20 --stride 2   # Step 2 -> tracks.csv
+python -m risk.run                                    # Step 3 -> outputs/risk/Camera_0025/
+```
+
+Result on 20 s of Camera_0025 (COCO stand-in detector): 14 alerts, 5 CRITICAL. The
+foreground forklift drives toward a group at 1.5 m/s and brakes 1.0 m from a worker
+(TTC 0.7 s); a worker stays in the dock lane while a forklift operates there.
+
 ## Roadmap
 
 - [x] **0. Setup:** repo, Docker Compose infra, sample video, video→frames smoke test
 - [ ] **1. Detect:** fine-tune YOLO on forklift/person data (target mAP50 ≥ 0.8)
 - [x] **2. Track + floor map:** ByteTrack + homography, top-down trajectories
-- [ ] **3. Rule-based MVP:** TTC < 2 s alerts, danger zones, annotated demo video
+- [x] **3. Rule-based MVP:** TTC < 2 s alerts, danger zones, annotated demo video
 - [ ] **4. Forecast:** GAT+GRU, beat constant-velocity on ADE/FDE
 - [ ] **5. Streaming + dashboard:** Kafka, FastAPI WebSocket, React live map, Grafana
 - [ ] **6. Edge + MLOps:** ONNX, MLflow, CI, ≥ 15 FPS

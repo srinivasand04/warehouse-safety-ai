@@ -85,8 +85,23 @@ class MiniMap:
             lambda: deque(maxlen=trail)
         )
 
-    def render(self, records: list[TrackRecord]) -> np.ndarray:
+    def render(
+        self,
+        records: list[TrackRecord],
+        *,
+        zones: list[tuple[np.ndarray, tuple[int, int, int]]] | None = None,
+        links: list[tuple[tuple[float, float], tuple[float, float], tuple[int, int, int]]]
+        | None = None,
+    ) -> np.ndarray:
+        """zones: (polygon in meters, BGR) drawn translucent; links: (xy_a, xy_b, BGR) lines."""
         canvas = self.base.copy()
+        if zones:
+            layer = canvas.copy()
+            for poly, color in zones:
+                pts = self.fm.world_to_map(poly).astype(np.int32)
+                cv2.fillPoly(layer, [pts], color)
+                cv2.polylines(canvas, [pts], True, color, 3, cv2.LINE_AA)
+            canvas = cv2.addWeighted(layer, 0.3, canvas, 0.7, 0)
         for r in records:
             self.trails[r.track_id].append((r.x_m, r.y_m))
         live = {r.track_id for r in records}
@@ -103,6 +118,9 @@ class MiniMap:
             if not math.isnan(r.heading_deg):
                 tip = self.fm.world_to_map([[r.x_m + r.vx, r.y_m + r.vy]]).astype(int)[0]
                 cv2.arrowedLine(canvas, p, tuple(int(v) for v in tip), color, 2, tipLength=0.3)
+        for a, b, color in links or []:
+            pa, pb = self.fm.world_to_map([a, b]).astype(int)
+            cv2.line(canvas, tuple(int(v) for v in pa), tuple(int(v) for v in pb), color, 5)
         u0, v0, u1, v1 = self.crop
         canvas = canvas[v0:v1, u0:u1]
         h, w = canvas.shape[:2]

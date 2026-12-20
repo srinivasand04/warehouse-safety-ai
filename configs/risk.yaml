@@ -1,0 +1,39 @@
+# Step 3: rule-based risk engine. Run: python -m risk.run
+# Reads Step 2 output (tracks.csv); video, calibration and floor map come from track_config.
+
+track_config: configs/track.yaml
+tracks_csv: null            # null = outputs/track/<video stem>/tracks.csv
+
+engine:
+  pedestrian_class: person
+  vehicle_class: forklift
+  radius_m: {person: 0.3, forklift: 1.2}   # object footprint as a disc (TTC "touch" distance)
+  vehicle_moving_speed: 0.5  # m/s mean speed over the window below = forklift is moving
+  vehicle_speed_window_s: 0.5 # averaging window: one-frame speed jitter of a parked forklift is ignored
+  vehicle_active_hold_s: 2.0 # a forklift stays "active" 2 s after it last moved (braking = near-miss)
+  graph_radius_m: 12.0       # radius graph: farther pairs cannot collide within the horizon
+  graph_k_max: 8             # k-nearest cap per object in crowds
+  ttc_warning_s: 2.0         # TTC < 2 s -> WARNING
+  ttc_critical_s: 1.0        # TTC < 1 s -> CRITICAL
+  min_closing_speed: 0.3     # m/s; slower approaches are not TTC hazards
+  proximity_warning_m: 3.0   # person within 3 m of an ACTIVE forklift -> WARNING
+  proximity_critical_m: 1.8  # within 1.8 m -> CRITICAL
+  operator_containment: 0.8  # driver = person box >= 80% inside a forklift box ...
+  operator_min_ratio: 0.8    # ... in >= 80% of its frames ...
+  operator_min_frames: 15    # ... over >= 15 frames (~1 s at stride 2). Drivers are ignored.
+
+alerts:
+  open_after_s: 0.3          # hazard must persist this long before an alert opens
+  close_after_s: 1.0         # and be gone this long before it closes
+  pending_gap_s: 0.3         # while pending, tolerate detection gaps up to this long
+
+# Danger zones in floor meters (same frame as the floor map). Pedestrians may not enter.
+# Camera_0025: forklift lane in front of the loading-dock racks along the west wall.
+zones:
+  - name: dock_lane
+    forbidden: [person]
+    polygon: [[-8.7, -10.0], [-6.0, -10.0], [-6.0, 7.0], [-8.7, 7.0]]
+
+output:
+  dir: outputs/risk
+  video: true
