@@ -6,7 +6,7 @@ out_dir: processed/detect_v2     # rebuilt from scratch on each run
 
 teacher: yolo11x.pt              # biggest COCO YOLO = best recall; ~3 min for 6.5k images on a T4
 imgsz: 960                       # larger input finds small, distant people
-batch: 16
+batch: 4                         # yolo11x @ 960 on a T4; halves itself on out-of-memory
 device: auto
 
 conf_add: 0.5                    # unmatched teacher person >= 0.5 -> added as a label

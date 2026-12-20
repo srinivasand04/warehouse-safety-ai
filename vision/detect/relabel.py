@@ -171,28 +171,50 @@ class YoloTeacher:
 
     def __init__(self, weights: str, imgsz: int, batch: int, device: str | int, conf: float):
         from ultralytics import YOLO
+        from ultralytics.cfg import DEFAULT_CFG_DICT
 
         from vision.detect.evaluate import resolve_device
 
+        dev = resolve_device(device)
         self.model = YOLO(weights)
         self.kw = {
             "imgsz": imgsz,
             "batch": batch,
-            "device": resolve_device(device),
+            "device": dev,
             "conf": conf,
             "classes": [COCO_PERSON],
             "verbose": False,
         }
+        if str(dev) not in {"cpu", "mps"}:  # fp16 on CUDA: about half the GPU memory
+            # Ultralytics >= 8.4 renamed half=True to quantize=16.
+            self.kw["quantize" if "quantize" in DEFAULT_CFG_DICT else "half"] = 16
+
+    def _predict(self, part: Sequence[Path]) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Predict one chunk; on CUDA out-of-memory, halve the batch and retry."""
+        import torch
+
+        while True:
+            try:
+                out = []
+                for res in self.model.predict([str(p) for p in part], stream=True, **self.kw):
+                    b = res.boxes
+                    out.append(
+                        (b.xyxy.cpu().numpy().astype(float), b.conf.cpu().numpy().astype(float))
+                    )
+                return out
+            except torch.OutOfMemoryError:
+                if self.kw["batch"] <= 1:
+                    raise
+                torch.cuda.empty_cache()
+                self.kw["batch"] = max(1, self.kw["batch"] // 2)
+                logger.warning("GPU out of memory; retrying with batch=%d", self.kw["batch"])
 
     def __call__(self, paths: Sequence[Path]) -> Iterator[tuple[Path, np.ndarray, np.ndarray]]:
-        chunk = 256  # predict() on a list loads it eagerly; feed it in pieces
+        chunk = 256  # feed the predictor in pieces so a retry repeats little work
         for i in range(0, len(paths), chunk):
             part = paths[i : i + chunk]
-            for path, res in zip(
-                part, self.model.predict([str(p) for p in part], **self.kw), strict=True
-            ):
-                b = res.boxes
-                yield path, b.xyxy.cpu().numpy().astype(float), b.conf.cpu().numpy().astype(float)
+            for path, (boxes, conf) in zip(part, self._predict(part), strict=True):
+                yield path, boxes, conf
 
 
 # --------------------------------------------------------------------------- run
@@ -450,12 +472,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audit-only", action="store_true", help="Report only, write no dataset")
     parser.add_argument("--teacher", help="Override teacher weights, e.g. yolo11l.pt")
     parser.add_argument("--device")
+    parser.add_argument("--batch", type=int, help="Teacher batch size (default from config)")
     args = parser.parse_args(argv)
 
     settings = get_settings()
     setup_logging(settings.log_level)
     raw = load_yaml(args.config)
-    raw.update({k: v for k, v in {"teacher": args.teacher, "device": args.device}.items() if v})
+    raw.update(
+        {
+            k: v
+            for k, v in {
+                "teacher": args.teacher,
+                "device": args.device,
+                "batch": args.batch,
+            }.items()
+            if v
+        }
+    )
     cfg = RelabelConfig.from_dict(raw, settings.data_path)
 
     teacher = YoloTeacher(cfg.teacher, cfg.imgsz, cfg.batch, cfg.device, cfg.conf_doubt)
