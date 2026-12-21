@@ -10,7 +10,11 @@ people in a warehouse.
     python -m vision.detect.smartspaces --skip-download  # build from files already in raw_dir
 
 Outputs (out_dir): <split>/images|labels, data.yaml, report.json, SOURCES.md and, when
-`merge_with` is set, data_v3.yaml = this dataset + the relabelled Roboflow dataset.
+`merge_with` is set, <merged_yaml> = this dataset + the relabelled Roboflow dataset.
+
+v4 (configs/smartspaces_v4.yaml) adds forklift-focused TRAIN sampling: pick the cameras
+that see forklifts most, take forklift frames often and other frames rarely. Val/test
+sampling is unchanged, so test scores stay comparable with v3.
 """
 
 from __future__ import annotations
@@ -55,6 +59,14 @@ class SmartSpacesConfig:
     max_side: int = 1280
     jpeg_quality: int = 90
     merge_with: Path | None = None
+    merged_yaml: str = "data_v3.yaml"
+    # Forklift-focused sampling for the TRAIN split (v4). Off (None) = every frame_step_s.
+    train_camera_pick: str = "spread"  # spread | forklift (cameras that see forklifts most)
+    forklift_step_s: float | None = None  # frames with a visible forklift, one every N s
+    background_step_s: float | None = None  # frames without one, one every N s
+    min_forklift_px: int = 24  # a forklift counts as "visible" if its box is at least this big
+    delete_raw_after_use: bool = False  # free disk on Kaggle: drop each video/GT once used
+    train_cameras_per_scene: int | None = None  # None = cameras_per_scene
 
     def __post_init__(self) -> None:
         unknown = set(self.class_map.values()) - set(self.target_classes)
@@ -67,18 +79,38 @@ class SmartSpacesConfig:
             raise ValueError("A scene may appear in only one split (no train/test leakage)")
         if self.frame_step_s <= 0 or self.cameras_per_scene < 1:
             raise ValueError("frame_step_s must be > 0 and cameras_per_scene >= 1")
+        if self.train_camera_pick not in ("spread", "forklift"):
+            raise ValueError("train_camera_pick must be 'spread' or 'forklift'")
+        if (self.forklift_step_s is None) != (self.background_step_s is None):
+            raise ValueError("Set both forklift_step_s and background_step_s, or neither")
+        if self.forklift_step_s is not None and (
+            self.forklift_step_s <= 0 or (self.background_step_s or 0) <= 0
+        ):
+            raise ValueError("forklift_step_s and background_step_s must be > 0")
+
+    @property
+    def forklift_types(self) -> set[str]:
+        """Dataset object types that map to the 'forklift' class."""
+        return {k for k, v in self.class_map.items() if v == "forklift"}
+
+    @property
+    def forklift_focus(self) -> bool:
+        return self.forklift_step_s is not None
 
     @classmethod
     def from_dict(cls, cfg: dict[str, Any], data_root: Path) -> SmartSpacesConfig:
         known = {
             "repo_id", "root", "raw_dir", "out_dir", "target_classes", "class_map", "splits",
             "cameras_per_scene", "test_cameras", "frame_step_s", "min_box_px", "max_side",
-            "jpeg_quality", "merge_with",
+            "jpeg_quality", "merge_with", "merged_yaml", "train_camera_pick", "forklift_step_s",
+            "background_step_s", "min_forklift_px", "delete_raw_after_use",
+            "train_cameras_per_scene",
         }  # fmt: skip
         extra = set(cfg) - known
         if extra:
             raise ValueError(f"Unknown smartspaces config keys: {sorted(extra)}")
         merge = cfg.get("merge_with")
+        fk_step, bg_step = cfg.get("forklift_step_s"), cfg.get("background_step_s")
         return cls(
             data_root=data_root,
             repo_id=cfg["repo_id"],
@@ -95,6 +127,15 @@ class SmartSpacesConfig:
             max_side=int(cfg.get("max_side", 1280)),
             jpeg_quality=int(cfg.get("jpeg_quality", 90)),
             merge_with=data_root / merge if merge else None,
+            merged_yaml=str(cfg.get("merged_yaml", "data_v3.yaml")),
+            train_camera_pick=str(cfg.get("train_camera_pick", "spread")),
+            forklift_step_s=float(fk_step) if fk_step is not None else None,
+            background_step_s=float(bg_step) if bg_step is not None else None,
+            min_forklift_px=int(cfg.get("min_forklift_px", 24)),
+            delete_raw_after_use=bool(cfg.get("delete_raw_after_use", False)),
+            train_cameras_per_scene=(
+                int(cfg["train_cameras_per_scene"]) if cfg.get("train_cameras_per_scene") else None
+            ),
         )
 
 
@@ -117,6 +158,44 @@ def sample_frames(n_frames: int, fps: float, step_s: float) -> list[int]:
     """Frame indices one every `step_s` seconds (at least every frame)."""
     step = max(1, int(round(fps * step_s)))
     return list(range(0, max(0, n_frames), step))
+
+
+def forklift_frames(
+    gt: dict[str, list[dict[str, Any]]], camera: str, forklift_types: set[str], min_px: int
+) -> set[int]:
+    """Frame ids where `camera` sees at least one forklift box of at least `min_px` x `min_px`."""
+    out: set[int] = set()
+    for frame, objects in gt.items():
+        for obj in objects:
+            if obj.get("object type") not in forklift_types:
+                continue
+            box = (obj.get("2d bounding box visible") or {}).get(camera)
+            if box and box[2] - box[0] >= min_px and box[3] - box[1] >= min_px:
+                out.add(int(frame))
+                break
+    return out
+
+
+def rank_cameras_by_forklift(available: Sequence[str], counts: dict[str, int], k: int) -> list[str]:
+    """Top-k cameras by forklift-visible frame count; cameras that never see one come last."""
+    seeing = sorted((c for c in available if counts.get(c, 0) > 0), key=lambda c: (-counts[c], c))
+    chosen = seeing[:k]
+    if len(chosen) < k:  # not enough forklift cameras: fill with an even spread of the rest
+        chosen += pick_cameras([c for c in available if c not in chosen], k - len(chosen))
+    return chosen
+
+
+def select_frames(
+    n_frames: int,
+    fps: float,
+    with_forklift: set[int],
+    forklift_step_s: float,
+    background_step_s: float,
+) -> list[int]:
+    """Forklift frames on a fine grid + all other frames on a coarse grid (more forklift share)."""
+    fine = (i for i in sample_frames(n_frames, fps, forklift_step_s) if i in with_forklift)
+    coarse = (i for i in sample_frames(n_frames, fps, background_step_s) if i not in with_forklift)
+    return sorted({*fine, *coarse})
 
 
 def frame_labels(
@@ -234,6 +313,7 @@ class LocalFetcher:
 class SplitStats:
     images: int = 0
     empty_images: int = 0
+    forklift_images: int = 0
     boxes: Counter[str] = field(default_factory=Counter)
     cameras: list[str] = field(default_factory=list)
 
@@ -249,22 +329,54 @@ def build(cfg: SmartSpacesConfig, fetcher: Fetcher) -> dict[str, SplitStats]:
         lbl_dir = cfg.out_dir / split / "labels"
         img_dir.mkdir(parents=True)
         lbl_dir.mkdir(parents=True)
+        focus = split == "train" and cfg.forklift_focus
+        k = (
+            (cfg.train_cameras_per_scene or cfg.cameras_per_scene)
+            if split == "train"
+            else cfg.cameras_per_scene
+        )
         for scene in cfg.splits.get(split, []):
-            required = cfg.test_cameras if split == "test" else []
-            cameras = pick_cameras(fetcher.list_cameras(scene), cfg.cameras_per_scene, required)
-            if not cameras:
+            available = fetcher.list_cameras(scene)
+            if not available:
                 logger.warning("[%s] no cameras found, skipped", scene)
                 continue
-            logger.info("[%s/%s] cameras %s", split, scene, cameras)
-            with fetcher.ground_truth(scene).open(encoding="utf-8") as f:
+            gt_path = fetcher.ground_truth(scene)
+            with gt_path.open(encoding="utf-8") as f:
                 gt: dict[str, list[dict[str, Any]]] = json.load(f)
+            fk = (
+                {
+                    c: forklift_frames(gt, c, cfg.forklift_types, cfg.min_forklift_px)
+                    for c in available
+                }
+                if focus or (split == "train" and cfg.train_camera_pick == "forklift")
+                else {}
+            )
+            if split == "train" and cfg.train_camera_pick == "forklift":
+                counts = {c: len(v) for c, v in fk.items()}
+                cameras = rank_cameras_by_forklift(available, counts, k)
+                logger.info(
+                    "[%s/%s] cameras %s (forklift frames %s)",
+                    split, scene, cameras, [counts[c] for c in cameras],
+                )  # fmt: skip
+            else:
+                required = cfg.test_cameras if split == "test" else []
+                cameras = pick_cameras(available, k, required)
+                logger.info("[%s/%s] cameras %s", split, scene, cameras)
             for cam in cameras:
-                _write_camera(cfg, scene, cam, fetcher.video(scene, cam), gt, img_dir, lbl_dir, st)
+                video = fetcher.video(scene, cam)
+                _write_camera(
+                    cfg, scene, cam, video, gt, img_dir, lbl_dir, st,
+                    with_forklift=fk.get(cam, set()) if focus else None,
+                )  # fmt: skip
                 st.cameras.append(f"{scene}/{cam}")
-            del gt
+                if cfg.delete_raw_after_use:
+                    video.unlink(missing_ok=True)
+            del gt, fk
+            if cfg.delete_raw_after_use:
+                gt_path.unlink(missing_ok=True)
         logger.info(
-            "[%s] %d images (%d empty), boxes %s",
-            split, st.images, st.empty_images, dict(st.boxes),
+            "[%s] %d images (%d empty, %d with a forklift), boxes %s",
+            split, st.images, st.empty_images, st.forklift_images, dict(st.boxes),
         )  # fmt: skip
     write_data_yaml(cfg, stats)
     if cfg.merge_with is not None:
@@ -290,13 +402,21 @@ def _write_camera(
     img_dir: Path,
     lbl_dir: Path,
     st: SplitStats,
+    with_forklift: set[int] | None = None,
 ) -> None:
+    """Cut frames of one camera. `with_forklift` set = forklift-focused sampling (v4)."""
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open {video}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    wanted = set(sample_frames(n, fps, cfg.frame_step_s))
+    if with_forklift is None:
+        wanted = set(sample_frames(n, fps, cfg.frame_step_s))
+    else:
+        assert cfg.forklift_step_s is not None and cfg.background_step_s is not None
+        wanted = set(
+            select_frames(n, fps, with_forklift, cfg.forklift_step_s, cfg.background_step_s)
+        )
     tag = f"ss_{scene.replace('Warehouse_', 'W')}_{cam.replace('Camera_', 'C')}"
     missing = sum(1 for i in wanted if str(i) not in gt)
     if missing:
@@ -329,6 +449,12 @@ def _write_camera(
                 reviewed = True
             st.images += 1
             st.empty_images += not lines
+            fk_id = (
+                str(cfg.target_classes.index("forklift"))
+                if "forklift" in cfg.target_classes
+                else None
+            )
+            st.forklift_images += any(ln.split()[0] == fk_id for ln in lines)
             st.boxes.update(cfg.target_classes[int(ln.split()[0])] for ln in lines)
     finally:
         cap.release()
@@ -357,7 +483,7 @@ def write_data_yaml(cfg: SmartSpacesConfig, stats: dict[str, SplitStats]) -> Pat
 
 
 def write_merged_yaml(cfg: SmartSpacesConfig, stats: dict[str, SplitStats]) -> Path:
-    """data_v3.yaml: train/val = both datasets; test = warehouse scenes only (what we deploy on)."""
+    """Merged yaml: train/val = both datasets; test = warehouse scenes only (what we deploy on)."""
     assert cfg.merge_with is not None
     other_yaml = cfg.merge_with / "data.yaml"
     if not other_yaml.exists():
@@ -380,9 +506,9 @@ def write_merged_yaml(cfg: SmartSpacesConfig, stats: dict[str, SplitStats]) -> P
     if stats["test"].images:
         data["test"] = str(ours / "test" / "images")
     data["names"] = dict(enumerate(cfg.target_classes))
-    path = cfg.out_dir / "data_v3.yaml"
+    path = cfg.out_dir / cfg.merged_yaml
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    logger.info("Combined dataset for v3: %s", path)
+    logger.info("Combined dataset: %s", path)
     return path
 
 

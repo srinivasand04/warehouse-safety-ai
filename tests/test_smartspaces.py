@@ -12,9 +12,12 @@ from vision.detect.smartspaces import (
     LocalFetcher,
     SmartSpacesConfig,
     build,
+    forklift_frames,
     frame_labels,
     pick_cameras,
+    rank_cameras_by_forklift,
     sample_frames,
+    select_frames,
 )
 
 CLASSES = ["person", "forklift"]
@@ -81,14 +84,22 @@ def test_config_rejects_unknown_key_and_class(tmp_path: Path) -> None:
         _cfg(tmp_path, class_map={"Person": "pallet"})
 
 
-def _make_scene(base: Path, scene: str, cams: list[str], frames: int = 60) -> None:
+def _make_scene(
+    base: Path,
+    scene: str,
+    cams: list[str],
+    frames: int = 60,
+    forklift_cam: str | None = None,
+    forklift_until: int | None = None,
+) -> None:
+    """Synthetic scene: a person in every camera; a forklift in one camera (default the first)."""
     (base / scene / "videos").mkdir(parents=True)
     gt: dict[str, list] = {}
     vis = "2d bounding box visible"
     person = {"object type": "Person", vis: {c: [20, 20, 60, 100] for c in cams}}
-    forklift = {"object type": "Forklift", vis: {cams[0]: [100, 40, 180, 110]}}
+    forklift = {"object type": "Forklift", vis: {forklift_cam or cams[0]: [100, 40, 180, 110]}}
     for i in range(frames):
-        gt[str(i)] = [person, forklift]
+        gt[str(i)] = [person] + ([forklift] if forklift_until is None or i < forklift_until else [])
     (base / scene / "ground_truth.json").write_text(json.dumps(gt), encoding="utf-8")
     for c in cams:
         path = str(base / scene / "videos" / f"{c}.mp4")
@@ -149,3 +160,70 @@ def test_merge_rejects_different_class_order(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="Class order"):
         build(cfg, LocalFetcher(base))
+
+
+# --------------------------------------------------------------------------- v4: forklift focus
+
+
+def test_forklift_frames_needs_type_camera_and_size() -> None:
+    vis = "2d bounding box visible"
+    gt = {
+        "0": [{"object type": "Forklift", vis: {"A": [0, 0, 30, 30]}}],
+        "1": [{"object type": "Forklift", vis: {"A": [0, 0, 10, 30]}}],  # too narrow
+        "2": [{"object type": "Forklift", vis: {"B": [0, 0, 30, 30]}}],  # other camera
+        "3": [{"object type": "Person", vis: {"A": [0, 0, 30, 30]}}],  # not a forklift
+        "4": [{"object type": "Forklift", vis: None}],  # not visible anywhere
+    }
+    assert forklift_frames(gt, "A", {"Forklift"}, min_px=24) == {0}
+    assert forklift_frames(gt, "B", {"Forklift"}, min_px=24) == {2}
+
+
+def test_rank_cameras_by_forklift_then_fill() -> None:
+    cams = ["C0", "C1", "C2", "C3"]
+    assert rank_cameras_by_forklift(cams, {"C2": 50, "C0": 10, "C3": 50}, 2) == ["C2", "C3"]
+    # only one camera sees a forklift: the rest are filled by an even spread
+    assert rank_cameras_by_forklift(cams, {"C1": 5}, 3) == ["C1", "C0", "C3"]
+
+
+def test_select_frames_fine_for_forklift_coarse_otherwise() -> None:
+    # 30 fps, 120 frames; forklift in frames 0..29; fine grid 0.5 s, coarse grid 2 s
+    got = select_frames(120, 30.0, set(range(30)), forklift_step_s=0.5, background_step_s=2.0)
+    assert got == [0, 15, 60]
+
+
+def test_config_forklift_steps_go_together(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="both"):
+        _cfg(tmp_path, forklift_step_s=1.0)
+    with pytest.raises(ValueError, match="train_camera_pick"):
+        _cfg(tmp_path, train_camera_pick="random")
+
+
+def test_build_v4_forklift_focus(tmp_path: Path) -> None:
+    cfg = _cfg(
+        tmp_path,
+        splits={"train": ["Warehouse_000"], "test": ["Warehouse_001"]},
+        train_camera_pick="forklift",
+        train_cameras_per_scene=1,
+        forklift_step_s=0.5,
+        background_step_s=2.0,
+        min_forklift_px=24,
+        delete_raw_after_use=True,
+    )
+    base = tmp_path / "raw" / "MTMC" / "train"
+    cams = ["Camera_0000", "Camera_0001", "Camera_0002"]
+    # forklift only seen by Camera_0002, only in the first second
+    _make_scene(
+        base, "Warehouse_000", cams, frames=120, forklift_cam="Camera_0002", forklift_until=30
+    )
+    _make_scene(base, "Warehouse_001", ["Camera_0000", "Camera_0001"])
+
+    stats = build(cfg, LocalFetcher(base))
+
+    assert stats["train"].cameras == ["Warehouse_000/Camera_0002"]  # the forklift camera
+    names = sorted(p.stem for p in (tmp_path / "out" / "train" / "labels").iterdir())
+    assert names == [f"ss_W000_C0002_f{i:06d}" for i in (0, 15, 60)]
+    assert stats["train"].forklift_images == 2
+    assert stats["test"].cameras == ["Warehouse_001/Camera_0001"]  # test sampling unchanged
+    assert stats["test"].images == 2
+    assert not (base / "Warehouse_000" / "ground_truth.json").exists()  # raw files freed
+    assert not (base / "Warehouse_000" / "videos" / "Camera_0002.mp4").exists()

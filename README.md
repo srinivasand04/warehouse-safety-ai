@@ -139,6 +139,29 @@ python -m vision.detect.train --data processed/smartspaces/data_v3.yaml --name s
 Warehouse_001 only. Robots, transporters and humanoid robots are left unlabelled (background).
 Run it on Kaggle with `notebooks/03_train_v3_kaggle.ipynb`.
 
+v3 result on Warehouse_001: person AP50 0.89, forklift AP50 0.23. On Camera_0025 it tracks people
+best of all models, but finds fewer forklifts than the COCO stand-in, so tracking still uses COCO.
+Cause: the warehouse train frames had 37k person boxes and only 300 forklift boxes.
+
+### Step 1d: More forklift frames (v4)
+
+`configs/smartspaces_v4.yaml` changes only the **train** sampling (val/test stay as in v3, so the
+scores compare):
+
+| Change | v3 | v4 |
+|---|---|---|
+| Training warehouses | 4 | 13 (000, 002-004, 006-014) |
+| Cameras per warehouse | 4, spread evenly | 5 that see forklifts most (counted from ground truth) |
+| Frames with a forklift | every 2 s | every 1.5 s |
+| Frames without one | every 2 s | every 12 s |
+
+```bash
+python -m vision.detect.smartspaces --config configs/smartspaces_v4.yaml   # ~15 GB, freed as it goes
+python -m vision.detect.train --data processed/smartspaces_v4/data_v4.yaml --name safefloor_v4
+```
+
+Run it on Kaggle with `notebooks/04_train_v4_kaggle.ipynb` (about 5 hours).
+
 ## Step 2: Tracking + floor map
 
 ```

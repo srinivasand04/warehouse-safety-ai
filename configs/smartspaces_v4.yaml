@@ -1,0 +1,43 @@
+# Step 1d: detector v4 = v3 + many more forklift frames (NVIDIA PhysicalAI-SmartSpaces, CC BY 4.0).
+# Run: python -m vision.detect.smartspaces --config configs/smartspaces_v4.yaml
+#
+# v3 learned people well (test AP50 0.89) but not forklifts (0.23): its warehouse train frames
+# had 37k person boxes and only 300 forklift boxes. v4 fixes the balance on the TRAIN split:
+#   - 13 training warehouses instead of 4,
+#   - in each, the cameras that see forklifts most often,
+#   - frames with a visible forklift every 1.5 s, other frames only every 12 s.
+# Val (Warehouse_005) and test (Warehouse_001) are sampled exactly as in v3, so scores compare.
+
+repo_id: nvidia/PhysicalAI-SmartSpaces
+root: MTMC_Tracking_2025/train
+raw_dir: raw/smartspaces_hf
+out_dir: processed/smartspaces_v4
+
+target_classes: [person, forklift]
+class_map:
+  Person: person
+  Forklift: forklift
+
+splits:
+  train: [Warehouse_000, Warehouse_002, Warehouse_003, Warehouse_004, Warehouse_006,
+          Warehouse_007, Warehouse_008, Warehouse_009, Warehouse_010, Warehouse_011,
+          Warehouse_012, Warehouse_013, Warehouse_014]
+  val: [Warehouse_005]
+  test: [Warehouse_001]
+
+cameras_per_scene: 4                  # val/test: same as v3
+train_cameras_per_scene: 5
+test_cameras: [Camera_0025, Camera_0000]
+frame_step_s: 2.0                     # val/test sampling (same as v3)
+min_box_px: 8
+max_side: 1280
+jpeg_quality: 90
+
+train_camera_pick: forklift           # cameras with the most forklift-visible frames
+forklift_step_s: 1.5                  # frames with a forklift (box >= min_forklift_px)
+background_step_s: 12.0               # frames without one (keeps negatives, fewer of them)
+min_forklift_px: 24
+delete_raw_after_use: true            # ~15 GB of video+GT: drop each file once its frames are cut
+
+merge_with: processed/detect_v2
+merged_yaml: data_v4.yaml
