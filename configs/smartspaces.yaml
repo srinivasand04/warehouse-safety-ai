@@ -1,0 +1,31 @@
+# Step 1c: add real-labelled warehouse frames (NVIDIA PhysicalAI-SmartSpaces, CC BY 4.0).
+# Run: python -m vision.detect.smartspaces
+#
+# Each scene has ground_truth.json with a visible 2D box per object per camera per frame.
+# Train/val come from other warehouses; Warehouse_001 (the demo camera's scene) is test only,
+# so the test score says how well a model does on a warehouse it never saw.
+
+repo_id: nvidia/PhysicalAI-SmartSpaces
+root: MTMC_Tracking_2025/train        # folder of scene folders in the dataset repo
+raw_dir: raw/smartspaces_hf           # relative to DATA_DIR; downloads go here
+out_dir: processed/smartspaces        # relative to DATA_DIR
+
+target_classes: [person, forklift]    # same order as the detect dataset: class ids must match
+class_map:                            # dataset object type -> target class; others are ignored
+  Person: person
+  Forklift: forklift
+
+splits:
+  train: [Warehouse_000, Warehouse_002, Warehouse_003, Warehouse_004]
+  val: [Warehouse_005]
+  test: [Warehouse_001]
+
+cameras_per_scene: 4                  # spread evenly over the scene's cameras
+test_cameras: [Camera_0025, Camera_0000]   # always used for the test scene (our demo cameras)
+frame_step_s: 2.0                     # one frame every N seconds (neighbouring frames are near-duplicates)
+min_box_px: 8                         # drop slivers narrower/shorter than this (edge of frame, occluded)
+max_side: 1280                        # downscale saved frames (labels are normalised, so unchanged)
+jpeg_quality: 90
+
+# Combined dataset for training v3: this dataset + the relabelled Roboflow one.
+merge_with: processed/detect_v2       # relative to DATA_DIR; null = no combined yaml

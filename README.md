@@ -117,6 +117,28 @@ On Kaggle, use `notebooks/02_train_v2_kaggle.ipynb` with **Save & Run All (Commi
 with the browser closed and keeps the run in the version's Output tab. If training stops,
 `--resume` continues from `last.pt`.
 
+### Step 1c: Add real warehouse frames (v3)
+
+v2 passes the test (mAP50 0.86), but on the warehouse camera it misses forklifts half hidden
+behind people. Its training photos rarely show that. NVIDIA PhysicalAI-SmartSpaces ships
+`ground_truth.json` per scene with a visible 2D box for every object in every camera and frame,
+so we can add warehouse frames with **real** labels:
+
+| Split | Scenes | Why |
+|---|---|---|
+| train | Warehouse_000, 002, 003, 004 (4 cameras each) | learn the warehouse look and occlusions |
+| val | Warehouse_005 | early stopping |
+| test | Warehouse_001 (Camera_0025, Camera_0000) | a warehouse the model never saw, with our demo camera |
+
+```bash
+python -m vision.detect.smartspaces          # downloads ~5 GB, writes processed/smartspaces/
+python -m vision.detect.train --data processed/smartspaces/data_v3.yaml --name safefloor_v3
+```
+
+`data_v3.yaml` trains on both the relabelled Roboflow data and the warehouse frames, and tests on
+Warehouse_001 only. Robots, transporters and humanoid robots are left unlabelled (background).
+Run it on Kaggle with `notebooks/03_train_v3_kaggle.ipynb`.
+
 ## Step 2: Tracking + floor map
 
 ```

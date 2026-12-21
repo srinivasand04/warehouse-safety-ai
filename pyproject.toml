@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.2", "pytest-cov>=5.0", "ruff>=0.5"]
-vision = ["ultralytics>=8.3", "roboflow>=1.1", "supervision>=0.26", "trackers>=2.7"]
+vision = ["ultralytics>=8.3", "roboflow>=1.1", "supervision>=0.26", "trackers>=2.7", "huggingface_hub>=0.23"]
 # Added in later steps:
 # forecast = ["torch", "torch-geometric"]                      # Step 4
 # api      = ["fastapi", "uvicorn", "aiokafka", "asyncpg", "redis"]  # Step 5
