@@ -11,6 +11,8 @@ data/processed/*
 outputs/
 runs/
 mlruns/
+mlartifacts/
+mlflow.db
 *.pt
 *.pth
 *.onnx
@@ -36,6 +38,9 @@ htmlcov/
 # --- Node / web ---
 node_modules/
 web/dist/
+*.tsbuildinfo
+.env.local
+.env.*.local
 
 # --- OS / IDE ---
 .DS_Store

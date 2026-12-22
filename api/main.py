@@ -1,0 +1,248 @@
+"""FastAPI service: consumes alerts/positions, stores alerts, serves REST + WebSocket.
+
+alembic upgrade head        # once, creates the tables in Postgres
+python -m api.main          # http://localhost:8000/docs
+
+EVENT_BUS=memory DATABASE_URL=sqlite+aiosqlite:///api.db python -m api.main  # no Docker
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.websockets import WebSocketDisconnect
+
+from api.bus import EventSource, InMemoryBus, KafkaSource
+from api.consumer import EventProcessor
+from api.db import create_all, make_engine, make_sessionmaker
+from api.hub import LiveClient, LiveHub
+from api.maps import CameraMap, load_camera_maps
+from api.schemas import (
+    AlertDetail,
+    AlertEventOut,
+    AlertOut,
+    AlertPage,
+    Health,
+    SnapshotMessage,
+    Stats,
+)
+from api.store import AlertFilter, AlertStore
+from core.config import Settings, get_settings, load_yaml
+from core.logging import setup_logging
+
+logger = logging.getLogger("api")
+
+Severity = Literal["WARNING", "CRITICAL"]
+Status = Literal["open", "closed"]
+
+
+def create_app(
+    settings: Settings | None = None,
+    stream_cfg: dict[str, Any] | None = None,
+    bus: InMemoryBus | None = None,
+) -> FastAPI:
+    """App factory. Tests pass their own settings, config and in-memory bus."""
+    settings = settings or get_settings()
+    cfg = stream_cfg if stream_cfg is not None else load_yaml("configs/stream.yaml")
+    acfg: dict[str, Any] = cfg.get("api", {})
+    topics: dict[str, str] = cfg["kafka"]["topics"]
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        url = settings.async_database_url
+        engine = make_engine(url)
+        if url.startswith("sqlite"):
+            await create_all(engine)  # dev/tests; Postgres uses `alembic upgrade head`
+        store = AlertStore(make_sessionmaker(engine))
+        hub = LiveHub(queue_size=int(acfg.get("ws_queue_size", 256)))
+        processor = EventProcessor(
+            store,
+            hub,
+            max_track_age_s=float(acfg.get("max_track_age_s", 5.0)),
+            commit_interval_s=float(acfg.get("commit_interval_s", 1.0)),
+        )
+        source: EventSource
+        if settings.event_bus == "memory":
+            app.state.bus = bus or InMemoryBus()
+            source = app.state.bus.source(*topics.values())
+        else:
+            source = KafkaSource(
+                settings.kafka_bootstrap_servers,
+                topics.values(),
+                group_id=acfg.get("group_id", "safefloor-api"),
+                auto_offset_reset=acfg.get("auto_offset_reset", "latest"),
+            )
+        app.state.store, app.state.hub, app.state.processor = store, hub, processor
+        app.state.bus_kind = settings.event_bus
+        app.state.maps, app.state.map_images = load_camera_maps(
+            cfg.get("cameras") or {}, settings.data_path
+        )
+        task = asyncio.create_task(processor.run_forever(source), name="event-consumer")
+        logger.info(
+            "API started (bus=%s, db=%s)", settings.event_bus, engine.url.render_as_string()
+        )
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            await engine.dispose()
+
+    app = FastAPI(title="Warehouse SafetyAI API", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(acfg.get("cors_origins", [])),
+        allow_methods=["GET"],
+        allow_headers=["*"],
+    )
+    app.include_router(router)
+    return app
+
+
+router = APIRouter()
+
+
+def _store(request: Request) -> AlertStore:
+    return request.app.state.store
+
+
+@router.get("/health", response_model=Health)
+async def health(request: Request) -> JSONResponse:
+    state = request.app.state
+    db_ok = await state.store.ping()
+    body = Health(
+        status="ok" if db_ok and state.processor.state == "running" else "degraded",
+        database=db_ok,
+        bus=state.bus_kind,
+        consumer=state.processor.state,
+        events_processed=state.processor.processed,
+        ws_clients=len(state.hub.clients),
+    )
+    return JSONResponse(body.model_dump(), status_code=200 if db_ok else 503)
+
+
+@router.get("/alerts", response_model=AlertPage)
+async def list_alerts(
+    request: Request,
+    camera_id: str | None = None,
+    run_id: str | None = None,
+    severity: Severity | None = None,
+    status: Status | None = None,
+    kind: Literal["collision", "zone"] | None = None,
+    source: Literal["rule", "forecast"] | None = None,
+    since: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AlertPage:
+    flt = AlertFilter(camera_id, run_id, severity, status, kind, source, since)
+    rows, total = await _store(request).list_alerts(flt, limit, offset)
+    return AlertPage(
+        items=[AlertOut.from_row(r) for r in rows], total=total, limit=limit, offset=offset
+    )
+
+
+@router.get("/alerts/{alert_id}", response_model=AlertDetail)
+async def get_alert(request: Request, alert_id: str) -> AlertDetail:
+    row = await _store(request).get_alert(alert_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"alert {alert_id} not found")
+    base = AlertOut.from_row(row)
+    return AlertDetail(**base.model_dump(), events=[AlertEventOut.from_row(e) for e in row.events])
+
+
+@router.get("/stats", response_model=Stats)
+async def stats(
+    request: Request,
+    camera_id: str | None = None,
+    run_id: str | None = None,
+    since: datetime | None = None,
+) -> Stats:
+    data = await _store(request).stats(AlertFilter(camera_id, run_id, since=since))
+    return Stats.model_validate(data)
+
+
+@router.get("/cameras", response_model=list[CameraMap])
+async def cameras(request: Request) -> list[CameraMap]:
+    """Configured cameras with floor-map calibration and danger zones."""
+    return list(request.app.state.maps.values())
+
+
+@router.get("/cameras/{camera_id}/map.png", response_class=FileResponse)
+async def camera_map_image(request: Request, camera_id: str) -> FileResponse:
+    path = request.app.state.map_images.get(camera_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"no floor map for {camera_id}")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+@router.websocket("/ws/live")
+async def live(ws: WebSocket, camera_id: str | None = None) -> None:
+    """Push stream: one `snapshot`, then `tracks` and `alert_update` messages as they happen."""
+    hub: LiveHub = ws.app.state.hub
+    store: AlertStore = ws.app.state.store
+    await ws.accept()
+    client = hub.connect(camera_id)  # connect before the snapshot, so nothing is missed
+    try:
+        open_rows, _ = await store.list_alerts(
+            AlertFilter(camera_id=camera_id, status="open"), limit=500
+        )
+        snap = SnapshotMessage(
+            frames=hub.snapshot_frames(camera_id),
+            open_alerts=[AlertOut.from_row(r) for r in open_rows],
+        )
+        await ws.send_text(snap.model_dump_json())
+        sender = asyncio.create_task(_pump(ws, client))
+        receiver = asyncio.create_task(_drain(ws))  # notices the disconnect while idle
+        done, pending = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+        for t in pending:
+            t.cancel()
+        for t in done:
+            if not t.cancelled() and (exc := t.exception()) and not _is_disconnect(exc):
+                logger.warning("WebSocket closed with error: %r", exc)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.disconnect(client)
+
+
+async def _pump(ws: WebSocket, client: LiveClient) -> None:
+    while True:
+        await ws.send_text(await client.queue.get())
+
+
+async def _drain(ws: WebSocket) -> None:
+    while True:
+        msg = await ws.receive()
+        if msg["type"] == "websocket.disconnect":
+            return
+
+
+def _is_disconnect(exc: BaseException) -> bool:
+    return isinstance(exc, WebSocketDisconnect | RuntimeError | ConnectionError)
+
+
+def main() -> None:
+    import uvicorn
+
+    settings = get_settings()
+    setup_logging(settings.log_level)
+    acfg = load_yaml("configs/stream.yaml").get("api", {})
+    uvicorn.run(
+        create_app(settings),
+        host=acfg.get("host", "0.0.0.0"),
+        port=int(acfg.get("port", 8000)),
+        log_config=None,  # keep our logging format
+    )
+
+
+if __name__ == "__main__":
+    main()

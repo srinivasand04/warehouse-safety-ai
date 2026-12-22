@@ -34,7 +34,10 @@ class Settings(BaseSettings):
     postgres_user: str = "safefloor"
     postgres_password: SecretStr = SecretStr("")
 
+    database_url: SecretStr | None = None  # override, e.g. sqlite+aiosqlite:///api.db
+
     kafka_bootstrap_servers: str = "localhost:9092"
+    event_bus: Literal["kafka", "memory"] = "kafka"  # memory = API runs without Kafka
     redis_url: str = "redis://localhost:6379/0"
 
     roboflow_api_key: SecretStr = SecretStr("")
@@ -51,6 +54,13 @@ class Settings(BaseSettings):
             f"postgresql://{self.postgres_user}:{pwd}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def async_database_url(self) -> str:
+        """SQLAlchemy async URL: DATABASE_URL if set, else Postgres via asyncpg."""
+        if self.database_url is not None:
+            return self.database_url.get_secret_value()
+        return self.postgres_dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
 
 
 @lru_cache

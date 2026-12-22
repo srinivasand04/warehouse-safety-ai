@@ -1,5 +1,7 @@
 # Local infrastructure for Warehouse SafetyAI.
-# Usage: copy .env.example to .env, then `docker compose up -d`.
+# Usage: copy .env.example to .env, then
+#   docker compose up -d                 # infrastructure only: Postgres, Kafka, Redis
+#   docker compose --profile app up -d   # + API :8000, dashboard :8088, Grafana :3001
 name: safefloor
 
 services:
@@ -64,6 +66,64 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  api:
+    profiles: [app]
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    environment:           # inside the network: service names, not localhost
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-safefloor}
+      POSTGRES_USER: ${POSTGRES_USER:-safefloor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      EVENT_BUS: kafka
+      DATA_DIR: /data
+    volumes:
+      - "${HOST_DATA_DIR:-./data}/raw:/data/raw:ro"   # floor maps for the dashboard
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  web:
+    profiles: [app]
+    build:
+      context: web
+      args:
+        VITE_API_URL: http://localhost:${API_PORT:-8000}
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8088}:80"
+
+  grafana:
+    profiles: [app]
+    image: grafana/grafana:12.3.0
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:           # local demo: read-only access without a login
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/safefloor.json
+      POSTGRES_DB: ${POSTGRES_DB:-safefloor}
+      POSTGRES_USER: ${POSTGRES_USER:-safefloor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
 
 volumes:
   pgdata:

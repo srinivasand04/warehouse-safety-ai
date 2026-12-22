@@ -5,18 +5,52 @@ CCTV video and raises alerts *before* they happen.
 
 ## Architecture
 
-```
-CCTV (RTSP / video)
-  → Detect      YOLOv8 / RF-DETR: person, forklift, pallet
-  → Track       ByteTrack persistent IDs
-  → Floor map   homography: pixels → meters, speed, heading
-  → Scene graph nodes = agents, edges = distance / relative velocity
-  → Forecast    GAT + GRU, next 3 s of trajectories
-  → Risk engine time-to-collision + danger zones
-  → Alerts      Kafka → FastAPI → WebSocket → React live map; PostgreSQL incidents; Grafana
+```mermaid
+flowchart LR
+    cam["CCTV video"] --> det["Detect<br/>YOLO11s (person, forklift)"]
+    det --> trk["Track<br/>ByteTrack + occlusion guard"]
+    trk --> floor["Floor map<br/>homography + Kalman"]
+    floor --> rules["Risk rules<br/>TTC + danger zones"]
+    floor --> fc["Forecast<br/>GAT + GRU, next 3 s"]
+    rules --> kafka[("Kafka")]
+    fc --> kafka
+    kafka --> api["FastAPI"]
+    api --> pg[("PostgreSQL")]
+    api -- WebSocket --> web["React live map"]
+    pg --> graf["Grafana"]
 ```
 
-_(Architecture diagram added in Step 7.)_
+## Results
+
+| Part | Target | Result |
+|---|---|---|
+| Detector v4, unseen warehouse | mAP50 ≥ 0.80 | **0.913** (person 0.85, forklift 0.98) |
+| Forecast, people, next 3 s | beat constant velocity | ADE **0.50 m** vs 0.65 (22% better), FDE **1.09 m** vs 1.34 (18% better) |
+| Detector speed, laptop CPU | ≥ 15 FPS | **16.4 FPS** (ONNX, 416 px), finding 94% of the boxes the full model finds |
+| False collision alerts, 20 s real clip | 0 | **0** (11 before the occlusion guard) |
+| Early warning, simulated near-miss | before the rules | about **1 s** earlier |
+
+**Limits.** The camera data is NVIDIA's synthetic warehouse, and its forklifts are parked. So detection
+and tracking of a *moving* forklift and forecasting of forklifts are untested, and the collision demo
+is a simulated scenario. The test set is one warehouse.
+
+## Try it
+
+Needs Docker Desktop, the `.venv` from the quickstart and a filled-in `.env`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up       # Postgres, Kafka, API, dashboard, Grafana
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # simulated near-miss
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera clip (needs Step 2 output)
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every automated test
+```
+
+Dashboard: <http://localhost:8088>. Grafana: <http://localhost:3001>. API docs: <http://localhost:8000/docs>.
+
+![Dashboard during the simulated near-miss](docs/dashboard.gif)
+
+*Simulated scenario on the NVIDIA PhysicalAI-SmartSpaces floor map (CC BY 4.0). Dashed lines are the
+3 s forecasts.*
 
 ## Repo layout
 
@@ -29,7 +63,8 @@ _(Architecture diagram added in Step 7.)_
 | `api/`       | FastAPI + Kafka consumers/producers             |
 | `web/`       | React + TypeScript dashboard                    |
 | `configs/`   | YAML configs for pipelines and experiments      |
-| `scripts/`   | One-off utilities (data download, etc.)         |
+| `infra/`     | Grafana provisioning                            |
+| `scripts/`   | Demo runner, simulated scenario, data download  |
 | `data/`      | `raw/`, `processed/` (gitignored)               |
 | `notebooks/` | Experiments                                     |
 | `tests/`     | pytest suite                                    |
@@ -84,7 +119,7 @@ rising at the last epoch.
 **Known issue.** On the NVIDIA warehouse camera v1 finds forklifts but almost no people
 (max person confidence 0.14-0.27 where COCO YOLO gives ~0.9). 69% of training images have
 no labels, so likely unlabeled people were learned as background, plus a real-to-synthetic
-domain gap. Until v2 fixes the data, Steps 2-3 use the COCO model as the detector.
+domain gap. v2-v4 below fix this step by step.
 
 ### Step 1b: Fill in missing person labels (pseudo-labelling)
 
@@ -160,13 +195,26 @@ python -m vision.detect.smartspaces --config configs/smartspaces_v4.yaml   # ~15
 python -m vision.detect.train --data processed/smartspaces_v4/data_v4.yaml --name safefloor_v4
 ```
 
-Run it on Kaggle with `notebooks/04_train_v4_kaggle.ipynb` (about 5 hours).
+Run it on Kaggle with `notebooks/04_train_v4_kaggle.ipynb` (about 1.5 hours; it stops early).
+
+**v4 result on Warehouse_001:** mAP50 **0.913** (target 0.80), person AP50 0.85, forklift AP50 **0.98**.
+Tracking 30 s of Camera_0025:
+
+| Detector | Forklift tracks (median length) | Person tracks (median length) |
+|---|---|---|
+| COCO stand-in | 12 (0.8 s) | 92 (5.1 s) |
+| v3 | 3 (3.0 s) | 75 (7.5 s) |
+| **v4** | **2 (29.9 s)**: exactly the two that are there | **70** (7.0 s) |
+
+Read the forklift score with care: the test warehouse has only two forklifts and both are parked, and
+the best epoch was the first one, so more training on this data does not help. Moving forklifts and
+real (not simulated) CCTV are untested.
 
 ## Step 2: Tracking + floor map
 
 ```
 frame → detector (YOLO) → ByteTrack IDs → foot point (box bottom-centre)
-      → homography → floor position (m) → 1 s least-squares fit → speed (m/s), heading
+      → homography → floor position (m) → Kalman filter → speed (m/s), heading
 ```
 
 | Module | Role |
@@ -179,7 +227,7 @@ frame → detector (YOLO) → ByteTrack IDs → foot point (box bottom-centre)
 | [`configs/track.yaml`](configs/track.yaml) | Video, detector, tracker, calibration, output settings |
 
 The demo clip is `Camera_0025` from NVIDIA PhysicalAI-SmartSpaces `Warehouse_001`: a fixed
-camera with a forklift moving among workers.
+camera with two forklifts among about 45 workers. Both forklifts stay parked in this clip.
 
 ```powershell
 python -m vision.track.run --duration 20 --stride 2
@@ -190,8 +238,13 @@ id, class, box, floor x/y in m, vx/vy, speed, heading), `annotated.mp4` (IDs, sp
 trails, live mini-map), `trajectories.png` (top-down plot on the floor plan) and
 `summary.json` (per-class track counts and speeds).
 
-Until the Step 1 detector is trained, a COCO model stands in (person → person,
-truck/car → forklift). Switch with `--weights runs/detect/safefloor_v1/weights/best.pt`.
+The detector is our v4 model. Without trained weights, use the COCO stand-in described in
+`configs/track.yaml`.
+
+**Occlusion guard** ([`vision/track/occlusion.py`](vision/track/occlusion.py)). When people walk in
+front of a parked forklift, its box loses the wheels, the foot point jumps and the forklift seems to
+drive at 1.7 m/s. If a box gets shorter while its top edge stays and its width does not shrink with it,
+the base is hidden, and the last trusted height is used instead.
 
 **Your own camera:** measure ≥ 4 floor points (tile corners, lane marks) in pixels and in
 meters, and set `calibration.type: points` in `configs/track.yaml`.
@@ -234,20 +287,112 @@ python -m vision.track.run --duration 20 --stride 2   # Step 2 -> tracks.csv
 python -m risk.run                                    # Step 3 -> outputs/risk/Camera_0025/
 ```
 
-Result on 20 s of Camera_0025 (COCO stand-in detector): 14 alerts, 5 CRITICAL. The
-foreground forklift drives toward a group at 1.5 m/s and brakes 1.0 m from a worker
-(TTC 0.7 s); a worker stays in the dock lane while a forklift operates there.
+Result on 20 s of Camera_0025: 5 WARNING alerts, all people walking in the dock lane, and no
+collision alert. Against NVIDIA's ground truth, 4 of the 5 people really are in the lane, one is
+borderline at its edge, and neither forklift ever moves.
+
+> **Correction.** Earlier versions reported 14 alerts here, including a forklift that "drives toward a
+> group at 1.5 m/s". That was false. The forklift was parked, and people hiding its wheels made it look
+> like it moved. Checking against ground truth showed it; the occlusion guard removed all 11 false
+> collision alerts that the v4 detector still produced.
+
+To see collision alerts, use the simulated near-miss: `scripts/demo.ps1 sim`.
+
+## Step 4: Trajectory forecast (GAT + GRU)
+
+```
+last 2 s of every person and forklift → GRU (own motion) → GAT (neighbours within 8 m)
+      → correction added to the constant-velocity path → next 3 s → early warning
+```
+
+| Module | What it does |
+|---|---|
+| `forecast/prepare.py` | Streams NVIDIA ground truth and keeps only floor positions |
+| `forecast/data.py` | Scenes and 2 s + 3 s training windows; also reads `tracks.csv` |
+| `forecast/model.py` | The model, in plain PyTorch |
+| `forecast/train.py` | Training, and the comparison with constant velocity |
+| `forecast/predictor.py` | Online use: futures per track, early-warning alerts |
+| `forecast/run.py` | CLI: warnings on a `tracks.csv` and how early they came |
+
+```powershell
+pip install -e ".[forecast]"
+python -m forecast.prepare      # ~3.5 GB streamed, a few MB kept
+python -m forecast.train        # about 20 min on a laptop CPU
+python -m forecast.run --tracks outputs/track/Sim_NearMiss/tracks.csv
+```
+
+**Result on Warehouse_001**, never seen in training (error in meters; tracker-like noise added to the
+input; baseline tuned on validation):
+
+| | Constant velocity ADE / FDE | GAT+GRU ADE / FDE | Change |
+|---|---|---|---|
+| People | 0.647 / 1.339 | **0.504 / 1.094** | -22% / -18% |
+| Moving people | 0.740 / 1.548 | **0.623 / 1.340** | -16% / -13% |
+| Moving people, clean input | 0.660 / 1.438 | **0.587 / 1.293** | -11% / -10% |
+
+ADE is the mean error over the 3 s, FDE the error at the end. Part of the gain is noise smoothing: with
+perfect positions it shrinks to 11%. On Camera_0025 the forecast raises no false alarm; on the simulated
+near-miss it warns about 1 s before the rules.
+
+**Forklifts are not learned.** No forklift moves in any of the NVIDIA scenes used here, so there is
+nothing to learn from. They follow constant velocity, and the network predicts people.
+
+## Step 5: Streaming, API and dashboard
+
+```
+tracks.csv → api.replay (rules + forecast, in real time) → Kafka → FastAPI → PostgreSQL → Grafana
+                                                                       └→ WebSocket → React
+```
+
+| Module | What it does |
+|---|---|
+| `api/events.py` | Message format: positions per frame, alert opened / escalated / closed |
+| `api/replay.py` | Plays a saved run into Kafka as if the camera were live |
+| `api/main.py` | REST (`/alerts`, `/stats`, `/cameras`, `/health`) and `/ws/live` |
+| `api/store.py`, `api/migrations/` | Alerts in PostgreSQL; a repeated event is stored once |
+| `web/` | React + TypeScript: live map, alert feed, history |
+| `infra/grafana/` | Incident dashboard, provisioned from files |
+
+The containers bind to `127.0.0.1` and have no login: this is a local demo setup, not a production one.
+
+## Step 6: Edge speed + MLOps
+
+```powershell
+pip install -e ".[mlops]"
+python -m vision.detect.export                       # ONNX files and a CPU benchmark
+mlflow ui --backend-store-uri sqlite:///mlflow.db    # training and benchmark runs, http://localhost:5000
+```
+
+i5-1335U laptop on battery, full detector call on real frames:
+
+| Model | FPS | Boxes kept vs PyTorch 640 |
+|---|---|---|
+| PyTorch 640 | 7.6 | 100% |
+| ONNX 640 | 7.3 | 99.5% |
+| ONNX 480 | 11.6 | 93.5% |
+| **ONNX 416** | **16.4** | 94.0% |
+| ONNX 320 | 24.7 | 88.6% |
+
+ONNX is not faster at the same size; the smaller input is what buys the speed. This is the detector
+alone, not the whole pipeline, and tracking still uses PyTorch at 640 because it runs offline.
+OpenVINO was twice as slow here and was dropped.
+
+Windows slows background programs on battery (4x here), so the heavy commands opt out for themselves
+([`core/power.py`](core/power.py)).
+
+CI (`.github/workflows/ci.yml`) runs ruff, pytest, the dashboard tests and both Docker builds on every
+pull request.
 
 ## Roadmap
 
 - [x] **0. Setup:** repo, Docker Compose infra, sample video, video→frames smoke test
-- [ ] **1. Detect:** fine-tune YOLO on forklift/person data (target mAP50 ≥ 0.8)
+- [x] **1. Detect:** fine-tune YOLO on forklift/person data (target mAP50 ≥ 0.8)
 - [x] **2. Track + floor map:** ByteTrack + homography, top-down trajectories
 - [x] **3. Rule-based MVP:** TTC < 2 s alerts, danger zones, annotated demo video
-- [ ] **4. Forecast:** GAT+GRU, beat constant-velocity on ADE/FDE
-- [ ] **5. Streaming + dashboard:** Kafka, FastAPI WebSocket, React live map, Grafana
-- [ ] **6. Edge + MLOps:** ONNX, MLflow, CI, ≥ 15 FPS
-- [ ] **7. Ship:** diagram, metrics, demo GIF
+- [x] **4. Forecast:** GAT+GRU, beat constant-velocity on ADE/FDE
+- [x] **5. Streaming + dashboard:** Kafka, FastAPI WebSocket, React live map, Grafana
+- [x] **6. Edge + MLOps:** ONNX, MLflow, CI, ≥ 15 FPS
+- [x] **7. Ship:** diagram, metrics, demo GIF
 
 ## Data credits
 
