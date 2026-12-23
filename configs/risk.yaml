@@ -20,7 +20,10 @@ engine:
   proximity_critical_m: 1.8  # within 1.8 m -> CRITICAL
   operator_containment: 0.8  # driver = person box >= 80% inside a forklift box ...
   operator_min_ratio: 0.8    # ... in >= 80% of its frames ...
-  operator_min_frames: 15    # ... over >= 15 frames (~1 s at stride 2). Drivers are ignored.
+  operator_min_frames: 15    # ... over >= 15 frames (~1 s at stride 2) ...
+  operator_max_drift_m: 0.5  # ... AND who moves with it: drifts at most 0.5 m (or half the
+                             # forklift's travel) in that second. Drivers are ignored.
+  operator_max_seat_m: 3.0   # Until that second has passed: only somebody this close to it.
 
 alerts:
   open_after_s: 0.3          # hazard must persist this long before an alert opens

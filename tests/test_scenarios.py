@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from api.replay import build_engine, iter_run, load_tracks
 from core.config import PROJECT_ROOT, load_yaml
 from forecast.model import GatGru, ModelConfig
 from forecast.predictor import Forecaster, ForecastMonitor
@@ -36,8 +37,20 @@ def test_scenario_raises_exactly_the_expected_alerts(name: str, tmp_path) -> Non
 def test_scenarios_can_fail(tmp_path, monkeypatch) -> None:
     """Without the driver rule, the driver must set off an alert: the check is not blind."""
     monkeypatch.setattr(RiskEngine, "operator_ids", lambda self, objects: set())
-    rule, _ = _run("driver", tmp_path)
+    rule, _ = _run("driver_moving", tmp_path)
     assert ("collision", "CRITICAL", (1, 2)) in rule
+
+
+@pytest.mark.parametrize(
+    ("name", "driver_ids"), [("driver_moving", {2}), ("driver", {2}), ("worker_in_path", set())]
+)
+def test_only_the_driver_is_drawn_as_driver(name: str, driver_ids: set[int], tmp_path) -> None:
+    engine, manager = build_engine(load_yaml("configs/risk.yaml"))
+    tracks = load_tracks(ms.write_scenario(name, tmp_path / "tracks.csv"))
+    seen: set[int] = set()
+    for _ in iter_run(tracks, engine, manager, "cam", "r"):
+        seen |= engine.last_operators
+    assert seen == driver_ids  # over the whole scenario, also after the forklift stops
 
 
 def test_dashboard_knows_every_scenario() -> None:

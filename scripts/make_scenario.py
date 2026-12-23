@@ -40,7 +40,7 @@ class Scenario:
     duration_s: float
     rule_alerts: frozenset[Alert]  # exactly these, no more and no fewer
     forecast_pairs: frozenset[tuple[int, int]] = frozenset()  # (forklift, person)
-    drivers: frozenset[int] = frozenset()  # people sitting on forklift #1
+    in_forklift_box: frozenset[int] = frozenset()  # people seen inside forklift #1's image box
 
 
 def _drive_and_brake(t: float, x0: float, v: float, a: float, t_brake: float) -> float:
@@ -116,6 +116,27 @@ def driver(t: float) -> Positions:
     }
 
 
+def driver_moving(t: float) -> Positions:
+    """As `driver`, but the forklift is already moving when the camera first sees it."""
+    x = -5.0 + 1.5 * t
+    return {
+        1: ("forklift", x, -5.0),
+        2: ("person", x + 0.1, -5.0),
+        3: ("person", 0.0, 4.0),
+    }
+
+
+def worker_in_path(t: float) -> Positions:
+    """A worker stands in the forklift's path. The camera sees them in front of the forklift, so
+    their box lies inside the forklift's box, like a driver's. They are not the driver."""
+    x = _drive_and_brake(t, -5.0, 1.5, 3.0, 4.5)
+    return {
+        1: ("forklift", x, -5.0),
+        2: ("person", 4.0, -5.0),
+        3: ("person", 0.0, 4.0),
+    }
+
+
 def _hit(severity: str, *people: int) -> frozenset[Alert]:
     return frozenset(("collision", severity, (1, p)) for p in people)
 
@@ -136,7 +157,18 @@ SCENARIOS: dict[str, Scenario] = {
     ),
     "safe_pass": Scenario("Sim_SafePass", safe_pass, 9.0, frozenset()),
     "parked_forklift": Scenario("Sim_ParkedForklift", parked_forklift, 8.0, frozenset()),
-    "driver": Scenario("Sim_Driver", driver, 9.0, frozenset(), drivers=frozenset({2})),
+    "driver": Scenario("Sim_Driver", driver, 9.0, frozenset(), in_forklift_box=frozenset({2})),
+    "driver_moving": Scenario(
+        "Sim_DriverMoving", driver_moving, 8.0, frozenset(), in_forklift_box=frozenset({2})
+    ),
+    "worker_in_path": Scenario(
+        "Sim_WorkerInPath",
+        worker_in_path,
+        8.0,
+        _hit("CRITICAL", 2),
+        frozenset({(1, 2)}),
+        in_forklift_box=frozenset({2}),
+    ),
 }
 
 
@@ -153,10 +185,10 @@ def scenario_rows(name: str = "near_miss", seed: int = 0) -> list[dict[str, obje
             dt = (t + h) - t0
             vx, vy = (nxt[tid][1] - before[tid][1]) / dt, (nxt[tid][2] - before[tid][2]) / dt
             speed = math.hypot(vx, vy)
-            # Fake image boxes: apart from each other, except a driver, who is inside the forklift.
+            # Fake image boxes: apart from each other, except people inside the forklift's box.
             x1 = 100.0 + 250.0 * tid
             box = (x1, 200.0, x1 + (200 if cls == "forklift" else 60), 400.0)
-            if tid in sc.drivers:
+            if tid in sc.in_forklift_box:
                 box = (420.0, 220.0, 480.0, 360.0)
             nx, ny = rng.normal(0, NOISE_M, 2)
             heading = round(math.degrees(math.atan2(vy, vx)), 2) if speed > 0.15 else "nan"

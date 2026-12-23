@@ -63,3 +63,9 @@ cameras:
   Sim_Driver:
     <<: *sim
     expected: "No alert. Person #2 is the driver and turns grey."
+  Sim_DriverMoving:
+    <<: *sim
+    expected: "No alert. The forklift is already moving when it appears; person #2 is its driver (grey)."
+  Sim_WorkerInPath:
+    <<: *sim
+    expected: "Critical alert: person #2 stands in the forklift's path. They stay green: not the driver."

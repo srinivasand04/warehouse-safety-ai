@@ -2,7 +2,8 @@
 
 Per frame (RiskEngine.evaluate):
   1. drop forklift operators: a 'person' whose box stays inside a forklift box for most
-     of its track (a pedestrian passing behind a forklift is inside it only briefly)
+     of its track and who moves with that forklift (a pedestrian passing behind it is inside
+     only briefly; a worker standing in its path is inside but does not move with it)
   2. radius graph over floor positions -> candidate person-forklift pairs only
   3. for each pair with an *active* forklift (moving now, or within the last
      `vehicle_active_hold_s` - a forklift that just braked next to someone is a near-miss;
@@ -88,7 +89,9 @@ class RiskConfig:
     proximity_critical_m: float = 1.8
     operator_containment: float = 0.8  # person box this much inside a forklift box ...
     operator_min_ratio: float = 0.8  # ... in this fraction of its frames ...
-    operator_min_frames: int = 15  # ... seen at least this many frames = the driver
+    operator_min_frames: int = 15  # ... seen at least this many frames = the driver, if also ...
+    operator_max_seat_m: float = 3.0  # a new person further from the forklift is no driver
+    operator_max_drift_m: float = 0.5  # ... keeping their distance to it (or half its travel)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> RiskConfig:
@@ -106,6 +109,10 @@ class RiskEngine:
         self._last_moving: dict[int, float] = {}  # vehicle id -> last time it was moving
         self._speeds: dict[int, deque[tuple[float, float]]] = {}  # vehicle id -> (t, speed)
         self._contained: dict[int, list[int]] = {}  # person id -> [frames inside, frames seen]
+        # person id -> latest (t, offset x, offset y, forklift speed) while inside its box
+        self._moves_along: dict[int, deque[tuple[float, float, float, float]]] = {}
+        self._rode: set[int] = set()  # persons who rode a moving forklift for a full window
+        self._on_foot: set[int] = set()  # persons seen inside a forklift's box but not riding it
         self.last_operators: set[int] = set()  # operators found by the latest evaluate()
         self.last_active: set[int] = set()  # active vehicles found by the latest evaluate()
 
@@ -124,7 +131,11 @@ class RiskEngine:
     # ------------------------------------------------------------------ rules
 
     def operator_ids(self, objects: Sequence[ObjectState]) -> set[int]:
-        """Persons judged to be forklift drivers (stateful: call once per frame)."""
+        """Persons judged to be forklift drivers (stateful: call once per frame).
+
+        A driver's box is inside the forklift's box AND the driver moves with the forklift. The
+        box alone is not enough: a worker standing in front of a forklift is inside its box too.
+        """
         cfg = self.cfg
         vehicles = [o for o in objects if o.cls == cfg.vehicle_class]
         out = set()
@@ -132,14 +143,44 @@ class RiskEngine:
             if p.cls != cfg.pedestrian_class:
                 continue
             c = self._contained.setdefault(p.track_id, [0, 0])
+            along = self._moves_along.setdefault(
+                p.track_id, deque(maxlen=max(1, cfg.operator_min_frames))
+            )
             c[1] += 1
-            if any(_containment(p, v) >= cfg.operator_containment for v in vehicles):
+            inside = max(vehicles, key=lambda v: _containment(p, v), default=None)
+            if inside and _containment(p, inside) >= cfg.operator_containment:
                 c[0] += 1
-            if c[1] >= cfg.operator_min_frames and c[0] >= cfg.operator_min_ratio * c[1]:
+                along.append((p.t, p.x_m - inside.x_m, p.y_m - inside.y_m, inside.speed))
+            if not along or c[0] < cfg.operator_min_ratio * c[1]:
+                continue
+            speed = sum(a[3] for a in along) / len(along)
+            moving = speed >= cfg.vehicle_moving_speed
+            proof = moving and len(along) == along.maxlen  # a full window of driving to judge by
+            if p.track_id in self._rode:
+                slack = 2 * cfg.operator_max_drift_m  # a proven driver: do not flip on noise
+            else:
+                slack = 0.0 if proof else cfg.operator_max_drift_m
+            travel = speed * (along[-1][0] - along[0][0])
+            if _drift(along) > max(slack, 0.5 * travel):
+                self._rode.discard(p.track_id)
+                if proof:
+                    self._on_foot.add(p.track_id)
+                continue
+            if proof:
+                self._rode.add(p.track_id)
+                self._on_foot.discard(p.track_id)
+            if p.track_id in self._on_foot:
+                continue  # standing next to a stopped forklift is not riding it
+            # Seen long enough, or too new to be sure but already at the seat of a moving forklift.
+            near = math.hypot(*along[-1][1:3]) <= cfg.operator_max_seat_m
+            if c[1] >= cfg.operator_min_frames or (moving and near):
                 out.add(p.track_id)
         live = {o.track_id for o in objects}
         if len(self._contained) > 4 * max(len(live), 50):  # bounded memory
             self._contained = {k: v for k, v in self._contained.items() if k in live}
+            self._moves_along = {k: v for k, v in self._moves_along.items() if k in live}
+            self._rode &= live
+            self._on_foot &= live
         return out
 
     def _update_active_vehicles(self, objs: Sequence[ObjectState]) -> set[int]:
@@ -254,6 +295,20 @@ def _containment(inner: ObjectState, outer: ObjectState) -> float:
     h = min(inner.y2, outer.y2) - max(inner.y1, outer.y1)
     area = (inner.x2 - inner.x1) * (inner.y2 - inner.y1)
     return 0.0 if w <= 0 or h <= 0 or area <= 0 else (w * h) / area
+
+
+def _drift(offsets: Sequence[tuple[float, float, float, float]]) -> float:
+    """How far (m) a person moved relative to the forklift over (t, dx, dy, speed) samples.
+
+    Slope of a least-squares line times the time span. Positions are used rather than speeds,
+    which are unreliable in a track's first second - exactly when this matters.
+    """
+    if len(offsets) < 3:
+        return 0.0
+    a = np.array(offsets)
+    t = a[:, 0] - a[:, 0].mean()
+    var = float(t @ t)
+    return 0.0 if var == 0 else float(np.hypot(*(t @ a[:, 1:3] / var)) * (a[-1, 0] - a[0, 0]))
 
 
 # ---------------------------------------------------------------------- alerts

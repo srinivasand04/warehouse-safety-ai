@@ -40,8 +40,8 @@ Needs Docker Desktop, the `.venv` from the quickstart and a filled-in `.env`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up       # Postgres, Kafka, API, dashboard, Grafana
-powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # simulated near-miss, one of 8 test scenarios
-powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 8 scenarios, PASS / FAIL
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # simulated near-miss, one of 10 test scenarios
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 10 scenarios, PASS / FAIL
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera clip (needs Step 2 output)
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every automated test
 ```
@@ -280,8 +280,8 @@ Noise handling learned from the real clip:
 - **Active forklift** = mean speed over 0.5 s ≥ 0.5 m/s, held for 2 s after it stops
   (a forklift that brakes next to someone is a near-miss; a parked one is not, and a
   parked forklift's speed jitter does not count as moving).
-- **Operator filter**: a "person" inside a forklift box in ≥ 80% of ≥ 15 frames is the
-  driver. Until then people are treated as pedestrians (fail safe).
+- **Operator filter**: the driver is a "person" inside a forklift box who also *moves with* it. The
+  box alone is not enough: a worker standing in the forklift's path looks "inside" it too.
 - **Debounce**: a hazard must last 0.3 s (gaps ≤ 0.3 s tolerated) to open an alert and
   be gone 1 s to close it.
 

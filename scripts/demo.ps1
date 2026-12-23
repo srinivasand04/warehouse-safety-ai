@@ -4,8 +4,8 @@ One command per thing to try. Works from the main folder and from a git worktree
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up       # start everything
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # one test scenario (near_miss)
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim driver   # ... or another one
-  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 simall   # all 8 in a row, on screen
-  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 8, PASS / FAIL, no screen
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 simall   # all 10 in a row, on screen
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 10, PASS / FAIL, no screen
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera clip
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # all automated tests
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 down     # stop (data is kept)
@@ -16,7 +16,7 @@ param(
     [string]$Action,
     [Parameter(Position = 1)]
     [ValidateSet("near_miss", "two_people", "close_call", "dock_lane", "dock_lane_forklift",
-        "safe_pass", "parked_forklift", "driver")]
+        "safe_pass", "parked_forklift", "driver", "driver_moving", "worker_in_path")]
     [string]$Scenario = "near_miss"
 )
 $root = Split-Path $PSScriptRoot

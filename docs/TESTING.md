@@ -10,8 +10,8 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up
 |---|---|---|
 | `up` | Start the dashboard, API, Kafka, Postgres and Grafana | ~1 min |
 | `sim <scenario>` | Play one scenario in the dashboard | ~20 s |
-| `simall` | Play all 8, one after another | ~3 min |
-| `check` | Run all 8 without the screen, PASS / FAIL | ~10 s |
+| `simall` | Play all 10, one after another | ~4 min |
+| `check` | Run all 10 without the screen, PASS / FAIL | ~10 s |
 | `camera` | Play the real camera clip | ~30 s |
 | `test` | All automated tests | ~1 min |
 | `down` | Stop everything (data is kept) | ~10 s |
@@ -30,9 +30,11 @@ above the map says what should happen. If you picked a camera by hand, reload th
 | S5 | `dock_lane_forklift` | The same, with a forklift driving in the lane | One **critical** dock-lane alert |
 | S6 | `safe_pass` | Forklift drives by, everybody 6 m away | **No alert** |
 | S7 | `parked_forklift` | Worker walks past a parked forklift | **No alert** |
-| S8 | `driver` | The driver sits on the moving forklift | **No alert**, the driver is grey |
+| S8 | `driver` | The driver sits on a parked forklift, then drives off | **No alert**, the driver is grey |
+| S9 | `driver_moving` | The forklift is already moving when the camera first sees it | **No alert**, the driver is grey |
+| S10 | `worker_in_path` | Worker stands in front of the forklift and looks "inside" it on camera | **Critical** alert, the worker stays green |
 
-S6 to S8 matter as much as the others: an alarm that rings for nothing gets ignored.
+S6 to S9 matter as much as the others: an alarm that rings for nothing gets ignored.
 
 ## 2. Dashboard checks (by hand)
 
@@ -51,7 +53,7 @@ S6 to S8 matter as much as the others: an alarm that rings for nothing gets igno
 
 | Area | File | Checks |
 |---|---|---|
-| Scenarios | `tests/test_scenarios.py` | S1 to S8 raise exactly the expected alerts, and that the check can fail |
+| Scenarios | `tests/test_scenarios.py` | S1 to S10 raise exactly the expected alerts, and that the check can fail |
 | Risk rules | `tests/test_risk.py` | Time to collision, distances, zones, driver filter |
 | Occlusion | `tests/test_occlusion.py` | A half-hidden parked forklift does not "move" |
 | Forecast | `tests/test_forecast*.py` | Model, baseline, early warning |
@@ -65,5 +67,5 @@ GitHub runs all of them on every pull request.
 
 - The scenarios are simulated positions. They test the rules, forecast, streaming and dashboard, not
   the camera detector.
-- A forklift that is **already moving** when the camera first sees it can raise a false alert about its
-  own driver: the driver is only recognised after 1 s.
+- The driver is recognised by moving together with the forklift. A worker walking right in front of a
+  forklift, in the same direction and at nearly its speed, can be mistaken for the driver.
