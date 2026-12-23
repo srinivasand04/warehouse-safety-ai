@@ -25,13 +25,12 @@ export function mapBounds(camera: CameraMap | null, frame: TrackFrame | null): B
 }
 
 /**
- * Top-down floor plan in meters. SVG user units = meters, so objects are drawn at (x_m, y_m)
- * directly; the plan image is placed where NVIDIA's convention puts it:
- *   map px = (world + offset) * scale  =>  image top-left at world (-offset), size px / scale.
+ * Top-down floor plan in meters. SVG user units = meters. World y points up but SVG y points
+ * down, so everything is drawn at (x, -y). The plan image spans world -offset to size - offset.
  */
 export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
   const [x0, x1, y0, y1] = mapBounds(camera, frame);
-  const viewBox = `${x0 - PAD_M} ${y0 - PAD_M} ${x1 - x0 + 2 * PAD_M} ${y1 - y0 + 2 * PAD_M}`;
+  const viewBox = `${x0 - PAD_M} ${-y1 - PAD_M} ${x1 - x0 + 2 * PAD_M} ${y1 - y0 + 2 * PAD_M}`;
   const camAlerts = openAlerts.filter((a) => !camera || a.camera_id === camera.camera_id);
   const sevByTrack = trackSeverity(camAlerts);
   const objects = frame?.objects ?? [];
@@ -41,7 +40,7 @@ export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
     camera?.has_image && camera.scale_px_per_m && camera.offset_m && camera.image_width_px
       ? {
           x: -camera.offset_m[0],
-          y: -camera.offset_m[1],
+          y: camera.offset_m[1] - (camera.image_height_px ?? 0) / camera.scale_px_per_m,
           w: camera.image_width_px / camera.scale_px_per_m,
           h: (camera.image_height_px ?? 0) / camera.scale_px_per_m,
         }
@@ -64,7 +63,7 @@ export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
             <path d="M 1 0 L 0 0 0 1" fill="none" stroke="#2a3340" strokeWidth="0.03" />
           </pattern>
         </defs>
-        <rect x={x0 - PAD_M} y={y0 - PAD_M} width={x1 - x0 + 2 * PAD_M} height={y1 - y0 + 2 * PAD_M} fill="url(#grid)" />
+        <rect x={x0 - PAD_M} y={-y1 - PAD_M} width={x1 - x0 + 2 * PAD_M} height={y1 - y0 + 2 * PAD_M} fill="url(#grid)" />
         {img && camera && (
           <image
             href={api.mapImageUrl(camera.camera_id)}
@@ -78,8 +77,8 @@ export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
         )}
         {camera?.zones.map((z) => (
           <g key={z.name} className="zone">
-            <polygon points={z.polygon_m.map((p) => p.join(",")).join(" ")} />
-            <text x={z.polygon_m[0][0] + 0.2} y={z.polygon_m[0][1] + 0.6} fontSize="0.55">
+            <polygon points={z.polygon_m.map(([x, y]) => `${x},${-y}`).join(" ")} />
+            <text x={z.polygon_m[0][0] + 0.2} y={-z.polygon_m[0][1] - 0.3} fontSize="0.55">
               {z.name}
             </text>
           </g>
@@ -94,9 +93,9 @@ export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
                 key={a.alert_id}
                 className="alert-link"
                 x1={fa.x_m}
-                y1={fa.y_m}
+                y1={-fa.y_m}
                 x2={fb.x_m}
-                y2={fb.y_m}
+                y2={-fb.y_m}
                 stroke={SEV_COLOR[a.severity]}
                 strokeWidth={a.alert_id === selected ? 0.25 : 0.12}
               />
@@ -108,21 +107,21 @@ export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
           const r = kind === "forklift" ? 0.6 : 0.3;
           const heading =
             o.vx !== null && o.vy !== null && (o.speed ?? 0) > 0.3
-              ? { x2: o.x_m + o.vx, y2: o.y_m + o.vy } // 1 s ahead
+              ? { x2: o.x_m + o.vx, y2: -(o.y_m + o.vy) } // 1 s ahead
               : null;
           return (
             <g key={o.track_id} className={`obj obj-${kind}`} data-testid={`obj-${o.track_id}`}>
-              {sev && <circle cx={o.x_m} cy={o.y_m} r={r + 0.35} className={`halo halo-${sev.toLowerCase()}`} />}
+              {sev && <circle cx={o.x_m} cy={-o.y_m} r={r + 0.35} className={`halo halo-${sev.toLowerCase()}`} />}
               {o.future && kind !== "operator" && (o.speed ?? 0) > 0.3 && (
                 <polyline
                   className="future"
                   data-testid={`future-${o.track_id}`}
-                  points={[[o.x_m, o.y_m], ...o.future].map((p) => p.join(",")).join(" ")}
+                  points={[[o.x_m, o.y_m], ...o.future].map(([x, y]) => `${x},${-y}`).join(" ")}
                 />
               )}
-              {heading && <line x1={o.x_m} y1={o.y_m} {...heading} className="heading" />}
-              <circle cx={o.x_m} cy={o.y_m} r={r} />
-              <text x={o.x_m + r + 0.1} y={o.y_m - r} fontSize="0.5">
+              {heading && <line x1={o.x_m} y1={-o.y_m} {...heading} className="heading" />}
+              <circle cx={o.x_m} cy={-o.y_m} r={r} />
+              <text x={o.x_m + r + 0.1} y={-o.y_m - r} fontSize="0.5">
                 #{o.track_id}
               </text>
             </g>

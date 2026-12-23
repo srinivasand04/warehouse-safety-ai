@@ -110,8 +110,10 @@ def test_nvidia_calibration_loader(tmp_path: Path) -> None:
         GroundPlane.from_nvidia_calibration(path, "Camera_9999")
 
     fm = FloorMap.from_nvidia_calibration(path, "Camera_0007", tmp_path / "map.png")
-    np.testing.assert_allclose(fm.world_to_map([[0.0, 0.0], [1.0, 2.0]]), [[200, 100], [220, 140]])
-    assert fm.extent_m(400, 300) == (-10.0, 10.0, 10.0, -5.0)
+    np.testing.assert_allclose(
+        fm.world_to_map([[0.0, 0.0], [1.0, 2.0]], 300), [[200, 200], [220, 160]]
+    )
+    assert fm.extent_m(400, 300) == (-10.0, 10.0, -5.0, 10.0)
 
 
 def test_jacobian_matches_scale_and_grows_with_distance() -> None:

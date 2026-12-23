@@ -70,7 +70,7 @@ class MiniMap:
         if crop_bounds_m is not None:
             x0, x1, y0, y1 = crop_bounds_m
             (u0, v0), (u1, v1) = floor_map.world_to_map(
-                [[x0 - margin_m, y0 - margin_m], [x1 + margin_m, y1 + margin_m]]
+                [[x0 - margin_m, y0 - margin_m], [x1 + margin_m, y1 + margin_m]], h
             ).astype(int)
             self.crop = (
                 max(0, min(u0, u1)),
@@ -95,10 +95,11 @@ class MiniMap:
     ) -> np.ndarray:
         """zones: (polygon in meters, BGR) drawn translucent; links: (xy_a, xy_b, BGR) lines."""
         canvas = self.base.copy()
+        map_h = canvas.shape[0]
         if zones:
             layer = canvas.copy()
             for poly, color in zones:
-                pts = self.fm.world_to_map(poly).astype(np.int32)
+                pts = self.fm.world_to_map(poly, map_h).astype(np.int32)
                 cv2.fillPoly(layer, [pts], color)
                 cv2.polylines(canvas, [pts], True, color, 3, cv2.LINE_AA)
             canvas = cv2.addWeighted(layer, 0.3, canvas, 0.7, 0)
@@ -110,16 +111,16 @@ class MiniMap:
                 del self.trails[tid]
         for r in records:
             color = CLASS_BGR.get(r.cls, DEFAULT_BGR)
-            pts = self.fm.world_to_map(np.array(self.trails[r.track_id])).astype(np.int32)
+            pts = self.fm.world_to_map(np.array(self.trails[r.track_id]), map_h).astype(np.int32)
             if len(pts) > 1:
                 cv2.polylines(canvas, [pts], False, color, 3, cv2.LINE_AA)
             p = tuple(int(v) for v in pts[-1])
             cv2.circle(canvas, p, 9 if r.cls == "forklift" else 6, color, -1, cv2.LINE_AA)
             if not math.isnan(r.heading_deg):
-                tip = self.fm.world_to_map([[r.x_m + r.vx, r.y_m + r.vy]]).astype(int)[0]
+                tip = self.fm.world_to_map([[r.x_m + r.vx, r.y_m + r.vy]], map_h).astype(int)[0]
                 cv2.arrowedLine(canvas, p, tuple(int(v) for v in tip), color, 2, tipLength=0.3)
         for a, b, color in links or []:
-            pa, pb = self.fm.world_to_map([a, b]).astype(int)
+            pa, pb = self.fm.world_to_map([a, b], map_h).astype(int)
             cv2.line(canvas, tuple(int(v) for v in pa), tuple(int(v) for v in pb), color, 5)
         u0, v0, u1, v1 = self.crop
         canvas = canvas[v0:v1, u0:u1]
@@ -195,9 +196,9 @@ def plot_trajectories(
             max(all_x + ([camera_xy[0]] if camera_xy else [])) + pad,
         )
         ax.set_ylim(
-            max(all_y + ([camera_xy[1]] if camera_xy else [])) + pad,
             min(all_y + ([camera_xy[1]] if camera_xy else [])) - pad,
-        )  # map y points down
+            max(all_y + ([camera_xy[1]] if camera_xy else [])) + pad,
+        )
     ax.set_aspect("equal")
     ax.set_xlabel("x (m)")
     ax.set_ylabel("y (m)")

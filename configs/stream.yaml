@@ -32,6 +32,7 @@ cameras:
   Camera_0025:
     calibration: raw/smartspaces/Warehouse_001/calibration.json  # NVIDIA: scale + offset
     floor_map: raw/smartspaces/Warehouse_001/map.png
+    video: raw/smartspaces/Warehouse_001/Camera_0025.mp4  # shown next to the 3D view, in sync
     view_bounds_m: [-9.5, 9.0, -15.0, 10.5]  # x_min, x_max, y_min, y_max: area the camera sees
     risk_config: configs/risk.yaml           # danger zones drawn on the map
   # Simulated test scenarios (scripts/make_scenario.py), not video. `expected` is shown on screen.

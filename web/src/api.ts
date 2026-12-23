@@ -33,4 +33,5 @@ export const api = {
   cameras: () => getJson<CameraMap[]>("/cameras"),
   mapImageUrl: (camera_id: string) =>
     `${API_URL}/cameras/${encodeURIComponent(camera_id)}/map.png`,
+  videoUrl: (camera_id: string) => `${API_URL}/cameras/${encodeURIComponent(camera_id)}/video`,
 };

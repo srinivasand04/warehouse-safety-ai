@@ -15,6 +15,7 @@ export interface TrackPoint {
   heading_deg: number | null;
   operator: boolean;
   future?: [number, number][] | null; // forecast path, 0.2 s per point
+  box?: [number, number, number, number] | null; // x1, y1, x2, y2 in camera pixels
 }
 
 export interface TrackFrame {
@@ -84,6 +85,14 @@ export interface Zone {
   polygon_m: [number, number][];
 }
 
+export interface CameraPose {
+  position_m: [number, number, number]; // x, y, height
+  forward: [number, number, number]; // unit viewing direction, z up
+  vertical_fov_deg: number;
+  frame_width_px: number;
+  frame_height_px: number;
+}
+
 export interface CameraMap {
   camera_id: string;
   has_image: boolean;
@@ -94,6 +103,8 @@ export interface CameraMap {
   view_bounds_m: [number, number, number, number] | null; // x_min, x_max, y_min, y_max
   zones: Zone[];
   expected?: string | null; // test scenarios: what the viewer should see
+  pose?: CameraPose | null;
+  has_video?: boolean;
 }
 
 // WebSocket server -> client

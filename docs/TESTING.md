@@ -41,13 +41,19 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | # | Do this | Expected |
 |---|---|---|
 | U1 | Open the dashboard | Green "Live" at the top right |
-| U2 | Play `near_miss` | Dots move, dashed lines show the next 3 s |
+| U2 | Play `near_miss` | Figures move, dotted lines show the next 3 s |
 | U3 | Click an alert in "Live alerts" | It is highlighted in the feed and in the history |
 | U4 | Alert history: Severity = critical | Only critical alerts stay |
 | U5 | Choose another camera | Map, counters and history change to that camera |
 | U6 | `docker stop safefloor-api-1`, then `docker start safefloor-api-1` | "Live" goes away, then comes back by itself |
 | U7 | Open Grafana, <http://localhost:3001> | The alerts you just played are counted |
-| U8 | Play `camera` | 5 dock-lane warnings, no collision alert |
+| U8 | Play `camera` | No alert: no tracked person enters the dock lane and both forklifts are parked |
+| U9 | 3D view: drag, wheel, then Overview / Top / Floor level / CCTV | The view turns, zooms and flies to each position |
+| U10 | Play `camera`, click CCTV | The 3D view and the camera picture show the same scene, in step |
+| U11 | Play `near_miss` with "Auto-zoom to threats" on | The view flies to forklift #1 and person #2; red rings, distance, pop-up |
+| U12 | Drag the timeline back, press play, then Live | The run and its alerts replay, then it follows the stream again |
+| U13 | Click a figure, then Follow | Speed, position and alert are shown; the view moves along |
+| U14 | Notify me: Sound, Desktop pop-up; play `near_miss` | A beep and a system notification for critical alerts |
 
 ## 3. Automated tests
 
@@ -59,12 +65,15 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | Forecast | `tests/test_forecast*.py` | Model, baseline, early warning |
 | API | `tests/test_api.py`, `tests/test_replay.py` | Storage, duplicates, filters, WebSocket, replay |
 | Vision | `tests/test_{detect,track,homography,kinematics,relabel,smartspaces}*.py` | Dataset, tracking, pixels to meters |
-| Dashboard | `web/src/**/*.test.ts*` | Map, feed, history, counters, live updates |
+| Dashboard | `web/src/**/*.test.ts*` | Map, feed, history, counters, live updates, timeline, pop-ups, camera picture, 3D coordinates |
 
 GitHub runs all of them on every pull request.
 
 ## Known gaps
 
+- Camera_0025 sees only a corner of the dock lane. One person standing there at the edge of the picture
+  (0 to 6 s) is not tracked, so there is no alert.
+- The 3D drawing itself has no automated test (the test browser has no graphics card): use U9 to U13.
 - The scenarios are simulated positions. They test the rules, forecast, streaming and dashboard, not
   the camera detector.
 - The driver is recognised by moving together with the forklift. A worker walking right in front of a

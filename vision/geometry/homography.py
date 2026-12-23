@@ -113,7 +113,11 @@ class GroundPlane:
 
 @dataclass(frozen=True)
 class FloorMap:
-    """Top-down floor-plan image, with world meters -> map pixels = (world + offset) * scale."""
+    """Top-down floor-plan image.
+
+    map x = (world x + offset x) * scale;  map y = image height - (world y + offset y) * scale,
+    because world y points up in the plan and pixel rows count down.
+    """
 
     image_path: Path
     scale_px_per_m: float
@@ -128,15 +132,17 @@ class FloorMap:
         t = s["translationToGlobalCoordinates"]
         return cls(Path(map_path), float(s["scaleFactor"]), (float(t["x"]), float(t["y"])))
 
-    def world_to_map(self, pts: ArrayLike) -> FloatArray:
+    def world_to_map(self, pts: ArrayLike, height_px: int) -> FloatArray:
         p = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
-        return (p + np.array(self.offset_m)) * self.scale_px_per_m
+        px = (p + np.array(self.offset_m)) * self.scale_px_per_m
+        px[:, 1] = height_px - px[:, 1]
+        return px
 
     def extent_m(self, width_px: int, height_px: int) -> tuple[float, float, float, float]:
-        """(x_min, x_max, y_max, y_min) of the map image in world meters, for imshow."""
+        """(x_min, x_max, y_min, y_max) of the map image in world meters, for imshow."""
         ox, oy = self.offset_m
         s = self.scale_px_per_m
-        return (-ox, width_px / s - ox, height_px / s - oy, -oy)
+        return (-ox, width_px / s - ox, -oy, height_px / s - oy)
 
 
 def camera_floor_position(extrinsic: ArrayLike) -> FloatArray:

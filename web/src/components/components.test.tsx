@@ -104,7 +104,7 @@ describe("FloorMap", () => {
     expect(screen.getByTestId("obj-7").querySelector(".heading")).toBeNull();
   });
 
-  it("places the plan image in meters (px = (world + offset) * scale)", () => {
+  it("places the plan image in meters, with world y pointing up", () => {
     const { container } = render(<FloorMap camera={camera} frame={null} openAlerts={[]} />);
     const img = container.querySelector("image")!;
     expect(img.getAttribute("x")).toBe("-10");
@@ -112,7 +112,7 @@ describe("FloorMap", () => {
     expect(img.getAttribute("width")).toBe("20");
     expect(img.getAttribute("height")).toBe("10");
     expect(container.querySelector("svg")!.getAttribute("viewBox")).toBe("-6 -4 12 8");
-    expect(container.querySelector(".zone polygon")!.getAttribute("points")).toBe("0,0 1,0 1,1");
+    expect(container.querySelector(".zone polygon")!.getAttribute("points")).toBe("0,0 1,0 1,-1");
   });
 
   it("shows what a test scenario should do, and nothing for a real camera", () => {
