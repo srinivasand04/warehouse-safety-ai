@@ -23,6 +23,7 @@ api:                               # python -m api.main
   auto_offset_reset: latest        # first start: skip old history; later: resume from commits
   max_track_age_s: 5.0             # positions older than this are not pushed (catch-up noise)
   commit_interval_s: 1.0
+  demo_dir: processed/demo         # under DATA_DIR: recordings for the Play button
   ws_queue_size: 256               # per client; a slow client drops its oldest messages
   cors_origins: ["http://localhost:5173", "http://127.0.0.1:5173",
                  "http://localhost:8088"]   # Vite dev server, dashboard container

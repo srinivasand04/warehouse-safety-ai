@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every autom
 
 **Test guide with all scenarios and expected results: [`docs/TESTING.md`](docs/TESTING.md).**
 
-Dashboard: <http://localhost:8088>. Grafana: <http://localhost:3001>. API docs: <http://localhost:8000/docs>.
+Dashboard: <http://localhost:8088>: choose a scenario and press **Play**. Grafana: <http://localhost:3001>. API docs: <http://localhost:8000/docs>.
 
 ![3D dashboard during the simulated near-miss](docs/dashboard-3d.jpg)
 
