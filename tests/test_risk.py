@@ -166,16 +166,62 @@ def test_forklift_that_just_braked_stays_active() -> None:
 def test_operator_inside_forklift_is_ignored() -> None:
     eng = RiskEngine(RiskConfig(operator_min_frames=5))
     fk = Obj(1, "forklift", 0, 0, vx=2.0, box=(100, 100, 400, 400))
-    driver = Obj(2, "person", 0.3, 0, box=(200, 120, 280, 300))  # fully inside forklift box
+    driver = Obj(2, "person", 0.3, 0, vx=2.0, box=(200, 120, 280, 300))  # rides inside its box
     passer = Obj(3, "person", 5.0, 0, box=(200, 120, 280, 300))  # briefly behind it
     for i in range(10):
         fk.t = driver.t = passer.t = i / 15
         passer.box = (200, 120, 280, 300) if i < 2 else (500, 120, 580, 300)
         hazards = eng.evaluate([fk, driver, passer])
-        if i < 4:  # not enough history yet: treated as a pedestrian (fail safe)
-            assert 2 not in eng.last_operators
+        assert 2 in eng.last_operators, i  # from the first frame, or it raises a false alert
     assert eng.last_operators == {2}
     assert all(2 not in h.track_ids for h in hazards)
+
+
+def _ride(v_fork, v_person, seed: int, sigma: float = 0.05, x_person: float = 0.1) -> list:
+    """Alerts for a person whose box is inside the forklift's, with noisy tracked positions."""
+    from vision.track.kinematics import KinematicsEstimator
+
+    rng, kin = np.random.default_rng(seed), KinematicsEstimator()
+    eng, mgr = RiskEngine(), AlertManager()
+    x = {1: 0.0, 2: x_person}
+    for i in range(75):  # 5 s at 15 fps, starting in full motion
+        t, objs = i / 15, []
+        for tid, cls, v in ((1, "forklift", v_fork(t)), (2, "person", v_person(t))):
+            x[tid] += v / 15
+            s = kin.update(tid, t, x[tid] + rng.normal(0, sigma), rng.normal(0, sigma), cls=cls)
+            box = (100, 100, 400, 400) if tid == 1 else (200, 120, 280, 300)
+            objs.append(Obj(tid, cls, s.x, s.y, vx=s.vx, vy=s.vy, t=t, box=box))
+        mgr.update(t, i, eng.evaluate(objs))
+    return mgr.alerts
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_driver_and_worker_are_told_apart_with_noisy_tracks(seed: int) -> None:
+    def cruise(t: float) -> float:
+        return 1.5
+
+    def stop_and_go(t: float) -> float:
+        return 1.5 if t < 2 or t > 3.5 else 0.0
+
+    def still(t: float) -> float:
+        return 0.0
+
+    def starts(t: float) -> float:
+        return 1.5 if t > 2 else 0.0
+
+    assert not _ride(cruise, cruise, seed)
+    assert not _ride(stop_and_go, stop_and_go, seed)
+    # A slow forklift creeping up on a worker is no excuse.
+    creep = _ride(lambda t: 0.7, still, seed, x_person=3.5)
+    assert any(a.severity == Severity.CRITICAL for a in creep)
+    # The driver gets off and walks ahead; the forklift then drives at them.
+    alerts = _ride(
+        lambda t: 1.5 if t < 2 or t > 3.5 else 0.0, lambda t: 1.5 if t < 3.5 else 0.0, seed
+    )
+    assert any(a.severity == Severity.CRITICAL for a in alerts)
+    # Same boxes, but the person does not move along: a worker in the way.
+    assert any(a.severity == Severity.CRITICAL for a in _ride(cruise, still, seed, x_person=6.0))
+    assert any(a.severity == Severity.CRITICAL for a in _ride(starts, still, seed, x_person=4.0))
 
 
 def test_zone_rules() -> None:
