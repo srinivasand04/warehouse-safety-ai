@@ -53,6 +53,11 @@ export function FloorMap({ camera, frame, openAlerts, selected }: Props) {
         Floor map {camera && <small>{camera.camera_id}</small>}
         {frame && <small className="map-t">t={frame.t.toFixed(1)}s · {objects.length} objects</small>}
       </h2>
+      {camera?.expected && (
+        <p className="expected" role="note">
+          <strong>What should happen:</strong> {camera.expected}
+        </p>
+      )}
       <svg viewBox={viewBox} role="img" aria-label="floor map" preserveAspectRatio="xMidYMid meet">
         <defs>
           <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">

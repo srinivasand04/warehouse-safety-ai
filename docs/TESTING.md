@@ -1,0 +1,69 @@
+# How to test
+
+Run everything from the project folder. Commands use `scripts/demo.ps1`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up
+```
+
+| Command | What it does | Time |
+|---|---|---|
+| `up` | Start the dashboard, API, Kafka, Postgres and Grafana | ~1 min |
+| `sim <scenario>` | Play one scenario in the dashboard | ~20 s |
+| `simall` | Play all 8, one after another | ~3 min |
+| `check` | Run all 8 without the screen, PASS / FAIL | ~10 s |
+| `camera` | Play the real camera clip | ~30 s |
+| `test` | All automated tests | ~1 min |
+| `down` | Stop everything (data is kept) | ~10 s |
+
+## 1. Scenarios (dashboard)
+
+Open <http://localhost:8088> first. It switches to the playing scenario by itself, and the blue line
+above the map says what should happen. If you picked a camera by hand, reload the page.
+
+| # | Scenario | What happens | Expected |
+|---|---|---|---|
+| S1 | `near_miss` | Worker steps in front of a forklift, which brakes hard | Red **forecast** alert, about 1 s later a warning that turns critical |
+| S2 | `two_people` | Forklift passes 1.5 m beside two workers | Critical alert for **both** workers |
+| S3 | `close_call` | Forklift slows down and stops 3.7 m away | Forecast alert and a **warning** that stays yellow |
+| S4 | `dock_lane` | Worker enters the forbidden lane and leaves | One **warning**, closed after they leave |
+| S5 | `dock_lane_forklift` | The same, with a forklift driving in the lane | One **critical** dock-lane alert |
+| S6 | `safe_pass` | Forklift drives by, everybody 6 m away | **No alert** |
+| S7 | `parked_forklift` | Worker walks past a parked forklift | **No alert** |
+| S8 | `driver` | The driver sits on the moving forklift | **No alert**, the driver is grey |
+
+S6 to S8 matter as much as the others: an alarm that rings for nothing gets ignored.
+
+## 2. Dashboard checks (by hand)
+
+| # | Do this | Expected |
+|---|---|---|
+| U1 | Open the dashboard | Green "Live" at the top right |
+| U2 | Play `near_miss` | Dots move, dashed lines show the next 3 s |
+| U3 | Click an alert in "Live alerts" | It is highlighted in the feed and in the history |
+| U4 | Alert history: Severity = critical | Only critical alerts stay |
+| U5 | Choose another camera | Map, counters and history change to that camera |
+| U6 | `docker stop safefloor-api-1`, then `docker start safefloor-api-1` | "Live" goes away, then comes back by itself |
+| U7 | Open Grafana, <http://localhost:3001> | The alerts you just played are counted |
+| U8 | Play `camera` | 5 dock-lane warnings, no collision alert |
+
+## 3. Automated tests
+
+| Area | File | Checks |
+|---|---|---|
+| Scenarios | `tests/test_scenarios.py` | S1 to S8 raise exactly the expected alerts, and that the check can fail |
+| Risk rules | `tests/test_risk.py` | Time to collision, distances, zones, driver filter |
+| Occlusion | `tests/test_occlusion.py` | A half-hidden parked forklift does not "move" |
+| Forecast | `tests/test_forecast*.py` | Model, baseline, early warning |
+| API | `tests/test_api.py`, `tests/test_replay.py` | Storage, duplicates, filters, WebSocket, replay |
+| Vision | `tests/test_{detect,track,homography,kinematics,relabel,smartspaces}*.py` | Dataset, tracking, pixels to meters |
+| Dashboard | `web/src/**/*.test.ts*` | Map, feed, history, counters, live updates |
+
+GitHub runs all of them on every pull request.
+
+## Known gaps
+
+- The scenarios are simulated positions. They test the rules, forecast, streaming and dashboard, not
+  the camera detector.
+- A forklift that is **already moving** when the camera first sees it can raise a false alert about its
+  own driver: the driver is only recognised after 1 s.

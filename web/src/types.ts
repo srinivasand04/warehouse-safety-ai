@@ -93,6 +93,7 @@ export interface CameraMap {
   offset_m: [number, number] | null;
   view_bounds_m: [number, number, number, number] | null; // x_min, x_max, y_min, y_max
   zones: Zone[];
+  expected?: string | null; // test scenarios: what the viewer should see
 }
 
 // WebSocket server -> client

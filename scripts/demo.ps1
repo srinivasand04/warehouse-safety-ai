@@ -2,15 +2,22 @@
 One command per thing to try. Works from the main folder and from a git worktree.
 
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up       # start everything
-  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # simulated near-miss
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # one test scenario (near_miss)
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim driver   # ... or another one
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 simall   # all 8 in a row, on screen
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 8, PASS / FAIL, no screen
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera clip
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # all automated tests
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 down     # stop (data is kept)
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("up", "sim", "camera", "test", "down")]
-    [string]$Action
+    [ValidateSet("up", "sim", "simall", "check", "camera", "test", "down")]
+    [string]$Action,
+    [Parameter(Position = 1)]
+    [ValidateSet("near_miss", "two_people", "close_call", "dock_lane", "dock_lane_forklift",
+        "safe_pass", "parked_forklift", "driver")]
+    [string]$Scenario = "near_miss"
 )
 $root = Split-Path $PSScriptRoot
 Set-Location $root
@@ -31,6 +38,17 @@ function Invoke-Step([string]$Name, [scriptblock]$Command) {
     }
 }
 
+$scenarios = $MyInvocation.MyCommand.Parameters["Scenario"].Attributes.ValidValues
+
+function Show-Scenario([string]$Scene) {
+    $camera = "Sim_" + (($Scene -split "_" | ForEach-Object {
+                $_.Substring(0, 1).ToUpper() + $_.Substring(1) }) -join "")
+    Invoke-Step "Write scenario $Scene" { & $python scripts\make_scenario.py --scenario $Scene }
+    Invoke-Step "Play $Scene as $camera`: watch http://localhost:8088" {
+        & $python -m api.replay --tracks "outputs\track\$camera\tracks.csv" --forecast
+    }
+}
+
 switch ($Action) {
     "up" {
         Invoke-Step "Start the stack" { docker @compose up -d --build --wait }
@@ -38,11 +56,12 @@ switch ($Action) {
         Write-Host "Grafana    http://localhost:3001"
         Write-Host "API docs   http://localhost:8000/docs"
     }
-    "sim" {
-        Invoke-Step "Write the simulated near-miss" { & $python scripts\make_scenario.py }
-        Invoke-Step "Replay it (16 s): watch http://localhost:8088" {
-            & $python -m api.replay --tracks outputs\track\Sim_NearMiss\tracks.csv --forecast
-        }
+    "sim" { Show-Scenario $Scenario }
+    "simall" {
+        foreach ($name in $scenarios) { Show-Scenario $name; Start-Sleep 3 }
+    }
+    "check" {
+        Invoke-Step "Check all scenarios" { & $python scripts\make_scenario.py --check }
     }
     "camera" {
         $env:DATA_DIR = $env:HOST_DATA_DIR

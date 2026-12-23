@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import sys
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ _spec = importlib.util.spec_from_file_location(
 )
 assert _spec and _spec.loader
 make_scenario = importlib.util.module_from_spec(_spec)
+sys.modules["make_scenario"] = make_scenario  # dataclasses look their module up
 _spec.loader.exec_module(make_scenario)
 
 

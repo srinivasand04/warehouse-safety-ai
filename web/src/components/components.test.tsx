@@ -115,6 +115,15 @@ describe("FloorMap", () => {
     expect(container.querySelector(".zone polygon")!.getAttribute("points")).toBe("0,0 1,0 1,1");
   });
 
+  it("shows what a test scenario should do, and nothing for a real camera", () => {
+    const { rerender } = render(
+      <FloorMap camera={{ ...camera, expected: "No alert." }} frame={null} openAlerts={[]} />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent("What should happen: No alert.");
+    rerender(<FloorMap camera={camera} frame={null} openAlerts={[]} />);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it("falls back to bounds around the objects without a camera config", () => {
     expect(mapBounds(null, makeFrame())).toEqual([-5, 7, -5, 6]);
     expect(mapBounds(null, null)).toEqual([-10, 10, -10, 10]);

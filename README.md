@@ -40,10 +40,13 @@ Needs Docker Desktop, the `.venv` from the quickstart and a filled-in `.env`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up       # Postgres, Kafka, API, dashboard, Grafana
-powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # simulated near-miss
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 sim      # simulated near-miss, one of 8 test scenarios
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 8 scenarios, PASS / FAIL
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera clip (needs Step 2 output)
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every automated test
 ```
+
+**Test guide with all scenarios and expected results: [`docs/TESTING.md`](docs/TESTING.md).**
 
 Dashboard: <http://localhost:8088>. Grafana: <http://localhost:3001>. API docs: <http://localhost:8000/docs>.
 

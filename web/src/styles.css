@@ -1,5 +1,6 @@
 /* Dark control-room theme. Severity colors match risk/run.py: WARNING orange, CRITICAL red. */
 :root {
+  color-scheme: dark; /* dark scrollbars and menus */
   --bg: #0f141a;
   --panel: #171e27;
   --line: #2a3340;
@@ -110,3 +111,5 @@ td:nth-child(4) { white-space: normal; }
 .status-open { color: var(--critical); font-weight: 600; }
 .status-closed { color: var(--muted); }
 .pager { display: flex; justify-content: flex-end; align-items: center; gap: 0.8rem; margin-top: 0.5rem; font-size: 0.8rem; color: var(--muted); }
+
+.expected { margin: 0 0 0.6rem; padding: 0.4rem 0.6rem; font-size: 0.85rem; border-left: 3px solid #4a9eff; background: rgba(74, 158, 255, 0.08); }

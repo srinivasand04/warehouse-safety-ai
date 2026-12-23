@@ -281,6 +281,7 @@ def test_camera_maps(tmp_path: Path) -> None:
                 "floor_map": "map.png",
                 "risk_config": str(risk),
                 "view_bounds_m": [-2, 2, -1, 1],
+                "expected": "No alert",
             },
             "cam2": {"calibration": "missing.json", "floor_map": "missing.png"},
         }
@@ -294,6 +295,7 @@ def test_camera_maps(tmp_path: Path) -> None:
     with TestClient(create_app(settings, cfg, InMemoryBus())) as client:
         cams = {c["camera_id"]: c for c in client.get("/cameras").json()}
         c1 = cams["cam1"]
+        assert c1["expected"] == "No alert" and cams["cam2"]["expected"] is None
         assert c1["has_image"] and (c1["image_width_px"], c1["image_height_px"]) == (40, 20)
         assert c1["scale_px_per_m"] == 10.0 and c1["offset_m"] == [2.0, 1.0]
         assert c1["zones"] == [{"name": "lane", "polygon_m": [[0, 0], [1, 0], [1, 1]]}]

@@ -34,9 +34,32 @@ cameras:
     floor_map: raw/smartspaces/Warehouse_001/map.png
     view_bounds_m: [-9.5, 9.0, -15.0, 10.5]  # x_min, x_max, y_min, y_max: area the camera sees
     risk_config: configs/risk.yaml           # danger zones drawn on the map
-  Sim_NearMiss:                              # scripts/make_scenario.py (simulated, not video)
+  # Simulated test scenarios (scripts/make_scenario.py), not video. `expected` is shown on screen.
+  Sim_NearMiss: &sim
     sensor_id: Camera_0025
     calibration: raw/smartspaces/Warehouse_001/calibration.json
     floor_map: raw/smartspaces/Warehouse_001/map.png
     view_bounds_m: [-9.5, 9.0, -15.0, 10.5]
     risk_config: configs/risk.yaml
+    expected: "Red forecast alert first, then a warning about 1 s later that turns critical (forklift #1, person #2)."
+  Sim_TwoPeople:
+    <<: *sim
+    expected: "Critical alerts for both workers, #2 and #3, as the forklift passes beside them."
+  Sim_CloseCall:
+    <<: *sim
+    expected: "A forecast alert and a yellow warning. The rule warning must not turn critical: the forklift stops in time."
+  Sim_DockLane:
+    <<: *sim
+    expected: "One yellow warning while person #2 is inside the red dock lane. It closes after they leave."
+  Sim_DockLaneForklift:
+    <<: *sim
+    expected: "One critical dock-lane alert: person #2 is in the lane while a forklift drives there."
+  Sim_SafePass:
+    <<: *sim
+    expected: "No alert. Everybody keeps at least 6 m away."
+  Sim_ParkedForklift:
+    <<: *sim
+    expected: "No alert. The forklift is parked, so walking past it is fine."
+  Sim_Driver:
+    <<: *sim
+    expected: "No alert. Person #2 is the driver and turns grey."

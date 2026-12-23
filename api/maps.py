@@ -35,6 +35,7 @@ class CameraMap(BaseModel):
     offset_m: tuple[float, float] | None = None
     view_bounds_m: tuple[float, float, float, float] | None = None  # x_min, x_max, y_min, y_max
     zones: list[ZoneOut] = []
+    expected: str | None = None  # test scenarios: what the viewer should see
 
 
 def png_size(path: Path) -> tuple[int, int]:
@@ -69,6 +70,7 @@ def load_camera_maps(
             has_image=False,
             view_bounds_m=tuple(bounds) if bounds else None,
             zones=zones,
+            expected=c.get("expected"),
         )
         img = _resolve(c["floor_map"], data_root) if c.get("floor_map") else None
         cal = _resolve(c["calibration"], data_root) if c.get("calibration") else None
