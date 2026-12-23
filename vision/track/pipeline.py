@@ -17,6 +17,7 @@ from vision.geometry.homography import GroundPlane
 from vision.io.video import Frame
 from vision.track.detector import Detector
 from vision.track.kinematics import KinematicsEstimator
+from vision.track.occlusion import OcclusionGuard
 
 
 class Tracker(Protocol):
@@ -74,6 +75,7 @@ class TrackingPipeline:
         floor_bounds_m: tuple[float, float, float, float] | None = None,
         edge_margin_px: int = 3,
         pixel_std: tuple[float, float] = (5.0, 10.0),
+        occlusion: OcclusionGuard | None = None,
     ) -> None:
         """
         floor_bounds_m: (x_min, x_max, y_min, y_max) of the walkable floor; points outside
@@ -82,6 +84,7 @@ class TrackingPipeline:
             so their 'feet' are not the real floor contact; they are not mapped.
         pixel_std: (horizontal, vertical) jitter of the foot point in pixels. Turned into a
             per-detection floor covariance via the homography Jacobian.
+        occlusion: rebuilds the foot point of objects whose base is hidden (None = off).
         """
         self.detector = detector
         self.tracker = tracker
@@ -92,6 +95,7 @@ class TrackingPipeline:
         self.floor_bounds_m = floor_bounds_m
         self.edge_margin_px = edge_margin_px
         self._pix_cov = np.diag(np.square(np.asarray(pixel_std, dtype=float)))
+        self.occlusion = occlusion
         self._last_seen: dict[int, float] = {}
         self.dropped = {"truncated": 0, "out_of_bounds": 0, "not_floor": 0}
 
@@ -106,6 +110,14 @@ class TrackingPipeline:
             return tracked, records
 
         feet = foot_points(tracked.xyxy)
+        if self.occlusion is not None:
+            for i in range(len(tracked)):
+                feet[i, 1] = self.occlusion.bottom_edge(
+                    int(tracked.tracker_id[i]),
+                    self.class_names[int(tracked.class_id[i])],
+                    frame.timestamp_s,
+                    tracked.xyxy[i],
+                )
         on_floor = self.plane.is_on_floor_side(feet)
         world = self.plane.image_to_world(feet)
         jac = self.plane.jacobian_image_to_world(feet)
@@ -164,3 +176,5 @@ class TrackingPipeline:
             for tid in stale:
                 del self._last_seen[tid]
             self.kin.forget(set(self._last_seen))
+            if self.occlusion is not None:
+                self.occlusion.forget(self._last_seen)

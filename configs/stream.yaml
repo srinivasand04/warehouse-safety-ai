@@ -1,0 +1,65 @@
+# Step 5: streaming. Used by `python -m api.replay` (and the API consumer in Step 5.2).
+# The Kafka address comes from .env (KAFKA_BOOTSTRAP_SERVERS), not from here.
+
+kafka:
+  client_id: safefloor-replay
+  partitions: 3               # used when the replay creates missing topics
+  topics:
+    alerts: safefloor.alerts   # AlertMessage: opened / escalated / closed
+    tracks: safefloor.tracks   # TrackFrame: all positions of one frame (high volume)
+
+replay:
+  tracks_csv: outputs/track/Camera_0025/tracks.csv  # Step 2 output
+  risk_config: configs/risk.yaml   # engine, alerts and zones are re-run on the tracks
+  saved_alerts_dir: outputs/risk   # <dir>/<camera>/alerts.json, used to check the replay
+  speed: 1.0                       # 1 = real time, 2 = twice as fast, 0 = as fast as possible
+  publish_tracks: true
+  forecast_config: configs/forecast.yaml   # used with --forecast
+
+api:                               # python -m api.main
+  host: 0.0.0.0
+  port: 8000
+  group_id: safefloor-api          # Kafka consumer group (scale out = more API replicas)
+  auto_offset_reset: latest        # first start: skip old history; later: resume from commits
+  max_track_age_s: 5.0             # positions older than this are not pushed (catch-up noise)
+  commit_interval_s: 1.0
+  ws_queue_size: 256               # per client; a slow client drops its oldest messages
+  cors_origins: ["http://localhost:5173", "http://127.0.0.1:5173",
+                 "http://localhost:8088"]   # Vite dev server, dashboard container
+
+# Floor maps for the dashboard. Paths are under DATA_DIR (see .env); a missing file = grid only.
+cameras:
+  Camera_0025:
+    calibration: raw/smartspaces/Warehouse_001/calibration.json  # NVIDIA: scale + offset
+    floor_map: raw/smartspaces/Warehouse_001/map.png
+    view_bounds_m: [-9.5, 9.0, -15.0, 10.5]  # x_min, x_max, y_min, y_max: area the camera sees
+    risk_config: configs/risk.yaml           # danger zones drawn on the map
+  # Simulated test scenarios (scripts/make_scenario.py), not video. `expected` is shown on screen.
+  Sim_NearMiss: &sim
+    sensor_id: Camera_0025
+    calibration: raw/smartspaces/Warehouse_001/calibration.json
+    floor_map: raw/smartspaces/Warehouse_001/map.png
+    view_bounds_m: [-9.5, 9.0, -15.0, 10.5]
+    risk_config: configs/risk.yaml
+    expected: "Red forecast alert first, then a warning about 1 s later that turns critical (forklift #1, person #2)."
+  Sim_TwoPeople:
+    <<: *sim
+    expected: "Critical alerts for both workers, #2 and #3, as the forklift passes beside them."
+  Sim_CloseCall:
+    <<: *sim
+    expected: "A forecast alert and a yellow warning. The rule warning must not turn critical: the forklift stops in time."
+  Sim_DockLane:
+    <<: *sim
+    expected: "One yellow warning while person #2 is inside the red dock lane. It closes after they leave."
+  Sim_DockLaneForklift:
+    <<: *sim
+    expected: "One critical dock-lane alert: person #2 is in the lane while a forklift drives there."
+  Sim_SafePass:
+    <<: *sim
+    expected: "No alert. Everybody keeps at least 6 m away."
+  Sim_ParkedForklift:
+    <<: *sim
+    expected: "No alert. The forklift is parked, so walking past it is fine."
+  Sim_Driver:
+    <<: *sim
+    expected: "No alert. Person #2 is the driver and turns grey."

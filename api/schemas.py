@@ -1,0 +1,112 @@
+"""REST and WebSocket response models (what the dashboard receives)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from api.db import AlertEventRow, AlertRow
+from api.events import AlertMessage, TrackFrame
+
+
+class AlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    alert_id: str
+    camera_id: str
+    run_id: str
+    seq: int
+    source: str
+    kind: str
+    severity: str
+    status: Literal["open", "closed"]
+    track_ids: list[int]
+    zone: str | None
+    start_t: float
+    end_t: float
+    duration_s: float
+    min_ttc_s: float | None
+    min_distance_m: float | None
+    reasons: list[str]
+    location_m: tuple[float, float] | None
+    horizon_s: float | None
+    confidence: float | None
+    opened_at: datetime
+    updated_at: datetime
+    closed_at: datetime | None
+
+    @classmethod
+    def from_row(cls, row: AlertRow) -> AlertOut:
+        loc = (
+            (row.location_x_m, row.location_y_m)
+            if row.location_x_m is not None and row.location_y_m is not None
+            else None
+        )
+        data = {c: getattr(row, c) for c in cls.model_fields if hasattr(row, c)}
+        return cls(**data, duration_s=round(row.end_t - row.start_t, 3), location_m=loc)
+
+
+class AlertEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    event_id: str
+    event: str
+    severity: str
+    t: float
+    frame: int
+    emitted_at: datetime
+    received_at: datetime
+
+    @classmethod
+    def from_row(cls, row: AlertEventRow) -> AlertEventOut:
+        return cls.model_validate(row)
+
+
+class AlertDetail(AlertOut):
+    events: list[AlertEventOut]
+
+
+class AlertPage(BaseModel):
+    items: list[AlertOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class Stats(BaseModel):
+    total: int
+    open: int
+    by_severity: dict[str, int]
+    by_kind: dict[str, int]
+    by_source: dict[str, int]
+    by_status: dict[str, int]
+
+
+class Health(BaseModel):
+    status: Literal["ok", "degraded"]
+    database: bool
+    bus: Literal["kafka", "memory"]
+    consumer: str = Field(description="starting | running | reconnecting | stopped")
+    events_processed: int
+    ws_clients: int
+
+
+# --- WebSocket messages (server -> client) ---
+
+
+class SnapshotMessage(BaseModel):
+    """First message after connecting: current positions and open alerts."""
+
+    type: Literal["snapshot"] = "snapshot"
+    frames: list[TrackFrame]
+    open_alerts: list[AlertOut]
+
+
+class AlertUpdateMessage(BaseModel):
+    """An alert changed: `event` is what happened, `alert` the stored state to upsert."""
+
+    type: Literal["alert_update"] = "alert_update"
+    event: AlertMessage
+    alert: AlertOut

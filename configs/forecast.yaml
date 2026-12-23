@@ -1,0 +1,53 @@
+# Step 4: trajectory forecasting (GAT + GRU). Paths are relative to DATA_DIR unless noted.
+#   python -m forecast.prepare   # stream NVIDIA ground truth -> small .npz per scene
+#   python -m forecast.train     # train, then compare with constant velocity on the test scene
+#   python -m forecast.run       # forecast on the tracks.csv of Step 2 -> early warnings
+
+data:
+  repo_id: nvidia/PhysicalAI-SmartSpaces
+  root: MTMC_Tracking_2025/train
+  out_dir: processed/forecast
+  fps: 30.0                       # of the source ground truth
+  class_map: {Person: person, Forklift: forklift}
+  splits:                         # whole warehouses, so no leakage. 001 = the demo warehouse
+    train: [Warehouse_000, Warehouse_002, Warehouse_003, Warehouse_004, Warehouse_006,
+            Warehouse_007, Warehouse_008, Warehouse_010, Warehouse_011]
+    val: [Warehouse_005]
+    test: [Warehouse_001]
+
+window:
+  dt_s: 0.2            # 5 steps per second
+  obs_steps: 10        # look back 2 s
+  pred_steps: 15       # look ahead 3 s
+  stride_steps: 3      # a new training window every 0.6 s
+
+model:
+  hidden: 64
+  heads: 4
+  gat_layers: 2
+  radius_m: 8.0        # agents closer than this influence each other
+  k_max: 12            # at most this many neighbours per agent
+  dropout: 0.1
+
+train:
+  epochs: 25
+  batch_size: 16       # windows (each window = every agent in the scene)
+  lr: 0.002
+  weight_decay: 0.0001
+  patience: 6
+  noise_std_m: 0.05    # position noise on the inputs, like a real tracker
+  seed: 0
+  threads: 6
+
+output:
+  weights: runs/forecast/gat_gru.pt     # relative to project root (gitignored)
+  report: runs/forecast/metrics.json
+
+predict:
+  vehicle_class: forklift
+  pedestrian_class: person
+  warning_distance_m: 2.0     # predicted person-forklift gap below this -> WARNING
+  critical_distance_m: 1.5    # contact distance (0.3 m + 1.2 m discs) -> CRITICAL
+  open_after_s: 0.4
+  close_after_s: 1.0
+  output_dir: outputs/forecast

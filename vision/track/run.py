@@ -23,11 +23,13 @@ import cv2
 
 from core.config import PROJECT_ROOT, get_settings, load_yaml
 from core.logging import setup_logging
+from core.power import use_full_speed
 from vision.detect.evaluate import resolve_device
 from vision.geometry.homography import FloorMap, GroundPlane, camera_floor_position
 from vision.io.video import VideoReader, is_stream
 from vision.track.detector import UltralyticsDetector
 from vision.track.kinematics import KinematicsEstimator
+from vision.track.occlusion import OcclusionConfig, OcclusionGuard
 from vision.track.pipeline import TrackingPipeline, TrackRecord
 from vision.track.visualize import FrameAnnotator, MiniMap, overlay, plot_trajectories
 
@@ -96,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = get_settings()
     setup_logging(settings.log_level)
+    use_full_speed()
     cfg = load_yaml(args.config)
     data_root = settings.data_path
     stride = int(args.stride or cfg.get("stride", 1))
@@ -152,6 +155,12 @@ def main(argv: list[str] | None = None) -> int:
         tracker = ByteTrackTracker(frame_rate=info.fps / stride, **cfg["tracker"])
         bounds = cal.get("floor_bounds_m")
         kinematics = KinematicsEstimator(**cfg["kinematics"])
+        occ = cfg.get("occlusion") or {}
+        guard = (
+            OcclusionGuard(OcclusionConfig(**{**occ, "classes": tuple(occ.get("classes", ()))}))
+            if occ
+            else None
+        )
         pipeline = TrackingPipeline(
             detector,
             tracker,
@@ -160,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             classes,
             floor_bounds_m=tuple(bounds) if bounds else None,
             pixel_std=tuple(cfg.get("pixel_std", (5.0, 10.0))),
+            occlusion=guard,
         )
         start_s = args.start if args.start is not None else float(cfg.get("start_s", 0))
         duration = args.duration if args.duration is not None else cfg.get("duration_s")
@@ -226,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         "tracks_plotted": n_plotted,
         "dropped_detections": pipeline.dropped,
         "rejected_position_jumps": kinematics.rejected_total,
+        "occluded_boxes_corrected": guard.corrected_total if guard else 0,
         "per_class": summarize(records, min_dur),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

@@ -9,12 +9,13 @@ stride: 1           # process every frame: tracking needs consecutive frames
 target_classes: [person, forklift]
 
 detector:
-  # Until Step 1 training finishes we use a COCO model as a stand-in. COCO has no
-  # forklift class, so trucks/cars are mapped to forklift. After training switch to:
-  #   weights: runs/detect/safefloor_v1/weights/best.pt   (relative to project root)
-  #   class_map: {person: person, forklift: forklift}
-  weights: yolo11s.pt
-  class_map: {person: person, truck: forklift, car: forklift}
+  # Our fine-tuned YOLO11s (Step 1d). Weights are gitignored: train them with
+  # notebooks/04_train_v4_kaggle.ipynb and unpack the zip into runs/detect/.
+  # COCO stand-in without a trained model:
+  #   weights: yolo11s.pt
+  #   class_map: {person: person, truck: forklift, car: forklift}
+  weights: runs/detect/safefloor_v4/weights/best.pt   # relative to project root
+  class_map: {person: person, forklift: forklift}
   conf: 0.15        # low on purpose: ByteTrack uses low-score boxes to keep tracks alive
   imgsz: 640
   device: auto
@@ -48,6 +49,13 @@ kinematics:             # constant-velocity Kalman filter (vision/track/kinemati
   max_rejections: 15      # consecutive rejected jumps before re-initialising the track
 
 pixel_std: [5.0, 10.0]    # foot-point jitter (u, v) in px -> floor noise via homography Jacobian (tuned on Camera_0025)
+
+occlusion:                # base of a rigid object hidden by a person: rebuild its foot point
+  classes: [forklift]     # see vision/track/occlusion.py (a parked forklift must not "drive")
+  memory_s: 3.0
+  shrink: 0.07            # height AND height/width must drop by more than this ...
+  top_tolerance: 0.06     # ... while the top edge stays put (fraction of the height)
+  max_hold_s: 5.0
 
 output:
   dir: outputs/track      # relative to project root; a sub-folder per video

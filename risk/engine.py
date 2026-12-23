@@ -107,16 +107,17 @@ class RiskEngine:
         self._speeds: dict[int, deque[tuple[float, float]]] = {}  # vehicle id -> (t, speed)
         self._contained: dict[int, list[int]] = {}  # person id -> [frames inside, frames seen]
         self.last_operators: set[int] = set()  # operators found by the latest evaluate()
+        self.last_active: set[int] = set()  # active vehicles found by the latest evaluate()
 
     def evaluate(self, objects: Sequence[ObjectState]) -> list[Hazard]:
         """Hazards for one frame. `objects` must all belong to the same frame."""
         if not objects:
-            self.last_operators = set()
+            self.last_operators, self.last_active = set(), set()
             return []
         operators = self.operator_ids(objects)
         self.last_operators = operators
         objs = [o for o in objects if o.track_id not in operators]
-        active = self._update_active_vehicles(objs)
+        active = self.last_active = self._update_active_vehicles(objs)
         hazards = self._pair_hazards(objs, active) + self._zone_hazards(objs, active)
         return sorted(hazards, key=lambda h: (-h.severity, h.key))
 

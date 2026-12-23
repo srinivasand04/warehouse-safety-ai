@@ -1,0 +1,112 @@
+// Mirrors api/events.py and api/schemas.py (the Python side is the source of truth).
+
+export type Severity = "WARNING" | "CRITICAL";
+export type AlertStatus = "open" | "closed";
+export type LifecycleEvent = "opened" | "escalated" | "closed";
+
+export interface TrackPoint {
+  track_id: number;
+  cls: string;
+  x_m: number;
+  y_m: number;
+  vx: number | null;
+  vy: number | null;
+  speed: number | null;
+  heading_deg: number | null;
+  operator: boolean;
+  future?: [number, number][] | null; // forecast path, 0.2 s per point
+}
+
+export interface TrackFrame {
+  type: "tracks";
+  camera_id: string;
+  run_id: string;
+  emitted_at: string;
+  t: number;
+  frame: number;
+  objects: TrackPoint[];
+}
+
+export interface AlertEvent {
+  type: "alert";
+  event: LifecycleEvent;
+  event_id: string;
+  alert_id: string;
+  camera_id: string;
+  t: number;
+  severity: Severity;
+  emitted_at: string;
+}
+
+export interface Alert {
+  alert_id: string;
+  camera_id: string;
+  run_id: string;
+  seq: number;
+  source: "rule" | "forecast";
+  kind: "collision" | "zone";
+  severity: Severity;
+  status: AlertStatus;
+  track_ids: number[];
+  zone: string | null;
+  start_t: number;
+  end_t: number;
+  duration_s: number;
+  min_ttc_s: number | null;
+  min_distance_m: number | null;
+  reasons: string[];
+  location_m: [number, number] | null;
+  horizon_s: number | null;
+  confidence: number | null;
+  opened_at: string;
+  updated_at: string;
+  closed_at: string | null;
+}
+
+export interface AlertPage {
+  items: Alert[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface Stats {
+  total: number;
+  open: number;
+  by_severity: Record<string, number>;
+  by_kind: Record<string, number>;
+  by_source: Record<string, number>;
+  by_status: Record<string, number>;
+}
+
+export interface Zone {
+  name: string;
+  polygon_m: [number, number][];
+}
+
+export interface CameraMap {
+  camera_id: string;
+  has_image: boolean;
+  image_width_px: number | null;
+  image_height_px: number | null;
+  scale_px_per_m: number | null;
+  offset_m: [number, number] | null;
+  view_bounds_m: [number, number, number, number] | null; // x_min, x_max, y_min, y_max
+  zones: Zone[];
+  expected?: string | null; // test scenarios: what the viewer should see
+}
+
+// WebSocket server -> client
+export interface SnapshotMessage {
+  type: "snapshot";
+  frames: TrackFrame[];
+  open_alerts: Alert[];
+}
+
+export interface AlertUpdateMessage {
+  type: "alert_update";
+  event: AlertEvent;
+  alert: Alert;
+}
+
+export type LiveMessage = SnapshotMessage | TrackFrame | AlertUpdateMessage;

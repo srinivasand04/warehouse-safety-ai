@@ -1,0 +1,92 @@
+"""Database tables (SQLAlchemy 2.0, async).
+
+    alerts        one row per alert, updated in place by each lifecycle event (current state)
+    alert_events  append-only log of every event received; event_id is unique, so a Kafka
+                  redelivery is detected and ignored (idempotent consumer)
+
+Track positions are not stored: they are high-volume and only matter live.
+Schema changes go through Alembic (api/migrations); `create_all` is for tests / SQLite only.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class AlertRow(Base):
+    __tablename__ = "alerts"
+
+    alert_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(100))
+    run_id: Mapped[str] = mapped_column(String(100))
+    seq: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(20))  # rule | forecast
+    kind: Mapped[str] = mapped_column(String(20))  # collision | zone
+    severity: Mapped[str] = mapped_column(String(20))  # WARNING | CRITICAL (highest so far)
+    status: Mapped[str] = mapped_column(String(10))  # open | closed
+    track_ids: Mapped[list[int]] = mapped_column(JsonType)
+    zone: Mapped[str | None] = mapped_column(String(100))
+    start_t: Mapped[float] = mapped_column(Float)
+    end_t: Mapped[float] = mapped_column(Float)
+    min_ttc_s: Mapped[float | None] = mapped_column(Float)
+    min_distance_m: Mapped[float | None] = mapped_column(Float)
+    reasons: Mapped[list[str]] = mapped_column(JsonType)
+    location_x_m: Mapped[float | None] = mapped_column(Float)
+    location_y_m: Mapped[float | None] = mapped_column(Float)
+    horizon_s: Mapped[float | None] = mapped_column(Float)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    events: Mapped[list[AlertEventRow]] = relationship(
+        back_populates="alert", order_by="AlertEventRow.id", lazy="raise"
+    )
+
+    __table_args__ = (
+        Index("ix_alerts_opened_at", "opened_at"),
+        Index("ix_alerts_camera_status", "camera_id", "status"),
+        Index("ix_alerts_severity", "severity"),
+    )
+
+
+class AlertEventRow(Base):
+    __tablename__ = "alert_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), unique=True)
+    alert_id: Mapped[str] = mapped_column(ForeignKey("alerts.alert_id", ondelete="CASCADE"))
+    event: Mapped[str] = mapped_column(String(20))  # opened | escalated | closed
+    severity: Mapped[str] = mapped_column(String(20))
+    t: Mapped[float] = mapped_column(Float)
+    frame: Mapped[int] = mapped_column(Integer)
+    emitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    alert: Mapped[AlertRow] = relationship(back_populates="events")
+
+    __table_args__ = (Index("ix_alert_events_alert_id", "alert_id"),)
+
+
+def make_engine(url: str) -> AsyncEngine:
+    return create_async_engine(url, pool_pre_ping=True)
+
+
+def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def create_all(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)

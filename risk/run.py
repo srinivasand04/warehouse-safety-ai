@@ -28,6 +28,7 @@ import numpy as np
 
 from core.config import PROJECT_ROOT, get_settings, load_yaml
 from core.logging import setup_logging
+from core.power import use_full_speed
 from risk.engine import Alert, AlertEvent, AlertManager, Hazard, RiskConfig, RiskEngine, Severity
 from risk.zones import Zone, load_zones
 from vision.geometry.homography import FloorMap
@@ -212,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = get_settings()
     setup_logging(settings.log_level)
+    use_full_speed()
     cfg = load_yaml(args.config)
     tcfg = load_yaml(cfg["track_config"])
     data_root = settings.data_path
