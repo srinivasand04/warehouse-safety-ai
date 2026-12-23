@@ -82,7 +82,7 @@ def create_app(
             )
         app.state.store, app.state.hub, app.state.processor = store, hub, processor
         app.state.bus_kind = settings.event_bus
-        app.state.maps, app.state.map_images = load_camera_maps(
+        app.state.maps, app.state.map_images, app.state.videos = load_camera_maps(
             cfg.get("cameras") or {}, settings.data_path
         )
         task = asyncio.create_task(processor.run_forever(source), name="event-consumer")
@@ -182,6 +182,15 @@ async def camera_map_image(request: Request, camera_id: str) -> FileResponse:
     if path is None:
         raise HTTPException(status_code=404, detail=f"no floor map for {camera_id}")
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+@router.get("/cameras/{camera_id}/video", response_class=FileResponse)
+async def camera_video(request: Request, camera_id: str) -> FileResponse:
+    """The recorded clip. Supports Range requests, so the browser can seek without a download."""
+    path = request.app.state.videos.get(camera_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"no video for {camera_id}")
+    return FileResponse(path, media_type="video/mp4")
 
 
 @router.websocket("/ws/live")

@@ -31,11 +31,12 @@ alerts:
   pending_gap_s: 0.3         # while pending, tolerate detection gaps up to this long
 
 # Danger zones in floor meters (same frame as the floor map). Pedestrians may not enter.
-# Camera_0025: forklift lane in front of the loading-dock racks along the west wall.
+# Camera_0025: forklift lane in front of the loading-dock racks along the west wall, from the
+# red and white barrier (y = -4.2) northwards.
 zones:
   - name: dock_lane
     forbidden: [person]
-    polygon: [[-8.7, -10.0], [-6.0, -10.0], [-6.0, 7.0], [-8.7, 7.0]]
+    polygon: [[-8.7, -4.2], [-6.0, -4.2], [-6.0, 12.8], [-8.7, 12.8]]
 
 output:
   dir: outputs/risk

@@ -67,6 +67,10 @@ class TrackPoint(BaseModel):
         None, description="Forecast floor path, 0.2 s per point (Step 4); None = no forecast"
     )
 
+    box: tuple[float, float, float, float] | None = Field(
+        None, description="Detection box x1, y1, x2, y2 in camera pixels"
+    )
+
     @field_validator("vx", "vy", "speed", "heading_deg", mode="before")
     @classmethod
     def _clean(cls, v: float | None) -> float | None:

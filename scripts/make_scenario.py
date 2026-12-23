@@ -89,7 +89,7 @@ def dock_lane(t: float) -> Positions:
 def dock_lane_forklift(t: float) -> Positions:
     """The same, while a forklift is driving in the lane (away from the worker)."""
     x = max(-7.2, -4.0 - t) if t < 6 else min(-4.0, -7.2 + (t - 6))
-    return {1: ("forklift", -7.3, -1.5 + 0.8 * t), 2: ("person", x, -8.0)}
+    return {1: ("forklift", -7.3, 4.0 + 0.8 * t), 2: ("person", x, 1.0)}
 
 
 def safe_pass(t: float) -> Positions:

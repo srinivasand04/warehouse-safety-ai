@@ -266,12 +266,16 @@ def test_camera_maps(tmp_path: Path) -> None:
                         "id": "cam1",
                         "scaleFactor": 10.0,
                         "translationToGlobalCoordinates": {"x": 2, "y": 1},
+                        # 3 m up at (1, 2), looking along +y; picture x = world x
+                        "extrinsicMatrix": [[1, 0, 0, -1], [0, 0, -1, 3], [0, 1, 0, -2]],
+                        "intrinsicMatrix": [[540, 0, 960], [0, 540, 540], [0, 0, 1]],
                     }
                 ]
             }
         ),
         encoding="utf-8",
     )
+    (tmp_path / "clip.mp4").write_bytes(bytes(range(100)))
     risk = tmp_path / "risk.yaml"
     risk.write_text("zones:\n  - name: lane\n    polygon: [[0, 0], [1, 0], [1, 1]]\n", "utf-8")
     cfg = CFG | {
@@ -282,6 +286,7 @@ def test_camera_maps(tmp_path: Path) -> None:
                 "risk_config": str(risk),
                 "view_bounds_m": [-2, 2, -1, 1],
                 "expected": "No alert",
+                "video": "clip.mp4",
             },
             "cam2": {"calibration": "missing.json", "floor_map": "missing.png"},
         }
@@ -303,3 +308,10 @@ def test_camera_maps(tmp_path: Path) -> None:
         img = client.get("/cameras/cam1/map.png")
         assert img.status_code == 200 and img.content[:4] == b"\x89PNG"
         assert client.get("/cameras/cam2/map.png").status_code == 404
+        pose = c1["pose"]
+        assert pose["position_m"] == [1, 2, 3] and pose["forward"] == [0, 1, 0]
+        assert pose["vertical_fov_deg"] == pytest.approx(90)
+        assert c1["has_video"] and not cams["cam2"]["has_video"] and cams["cam2"]["pose"] is None
+        part = client.get("/cameras/cam1/video", headers={"Range": "bytes=10-19"})  # seeking
+        assert part.status_code == 206 and part.content == bytes(range(10, 20))
+        assert client.get("/cameras/cam2/video").status_code == 404

@@ -126,6 +126,7 @@ def to_track_frame(
                 future=[(round(float(x), 2), round(float(y), 2)) for x, y in futures[r.track_id]]
                 if r.track_id in futures
                 else None,
+                box=(round(r.x1), round(r.y1), round(r.x2), round(r.y2)),
             )
             for r in records
             if math.isfinite(r.x_m) and math.isfinite(r.y_m)

@@ -50,9 +50,9 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every autom
 
 Dashboard: <http://localhost:8088>. Grafana: <http://localhost:3001>. API docs: <http://localhost:8000/docs>.
 
-![Dashboard during the simulated near-miss](docs/dashboard.gif)
+![3D dashboard during the simulated near-miss](docs/dashboard-3d.jpg)
 
-*Simulated scenario on the NVIDIA PhysicalAI-SmartSpaces floor map (CC BY 4.0). Dashed lines are the
+*Simulated scenario on the NVIDIA PhysicalAI-SmartSpaces floor map (CC BY 4.0). Dotted lines are the
 3 s forecasts.*
 
 ## Repo layout
@@ -290,14 +290,17 @@ python -m vision.track.run --duration 20 --stride 2   # Step 2 -> tracks.csv
 python -m risk.run                                    # Step 3 -> outputs/risk/Camera_0025/
 ```
 
-Result on 20 s of Camera_0025: 5 WARNING alerts, all people walking in the dock lane, and no
-collision alert. Against NVIDIA's ground truth, 4 of the 5 people really are in the lane, one is
-borderline at its edge, and neither forklift ever moves.
+Result on 20 s of Camera_0025: no alert. Both forklifts stay parked, and no tracked person enters the
+dock lane. NVIDIA's ground truth shows one miss: somebody stands in the lane for the first 6 s at the
+very edge of the picture, with only part of their body visible, and is never tracked. This camera sees
+only a small part of the lane; watching it properly needs a second camera.
+The simulated scenarios in the [test guide](docs/TESTING.md) show what the alerts look like.
 
-> **Correction.** Earlier versions reported 14 alerts here, including a forklift that "drives toward a
-> group at 1.5 m/s". That was false. The forklift was parked, and people hiding its wheels made it look
-> like it moved. Checking against ground truth showed it; the occlusion guard removed all 11 false
-> collision alerts that the v4 detector still produced.
+> **Two corrections.** Earlier versions reported alerts on this clip, and both causes were ours:
+> - Collisions with a forklift that "drives toward a group at 1.5 m/s". It was parked; people hiding
+>   its wheels made it look like it moved. The occlusion guard fixed that.
+> - Five people "in the dock lane". The floor plan had been placed upside down, so the lane was drawn
+>   on the wrong part of the floor. Projecting the plan into the camera picture showed it.
 
 To see collision alerts, use the simulated near-miss: `scripts/demo.ps1 sim`.
 
@@ -351,10 +354,15 @@ tracks.csv → api.replay (rules + forecast, in real time) → Kafka → FastAPI
 |---|---|
 | `api/events.py` | Message format: positions per frame, alert opened / escalated / closed |
 | `api/replay.py` | Plays a saved run into Kafka as if the camera were live |
-| `api/main.py` | REST (`/alerts`, `/stats`, `/cameras`, `/health`) and `/ws/live` |
+| `api/main.py` | REST (`/alerts`, `/stats`, `/cameras`, `/cameras/{id}/video`, `/health`) and `/ws/live` |
 | `api/store.py`, `api/migrations/` | Alerts in PostgreSQL; a repeated event is stored once |
-| `web/` | React + TypeScript: live map, alert feed, history |
+| `web/` | React + TypeScript: 3D view, 2D map, alert feed, history |
+| `web/src/three/` | three.js scene: hall, workers, forklifts, threats, camera moves |
+| `web/src/timeline.ts` | Pause, rewind and replay of the live stream in the browser |
 | `infra/grafana/` | Incident dashboard, provisioned from files |
+
+The 3D view uses the camera's real position and lens from the calibration file, so its "CCTV" view
+shows the same picture as the real camera. A parked forklift's direction is unknown until it moves.
 
 The containers bind to `127.0.0.1` and have no login: this is a local demo setup, not a production one.
 
