@@ -51,6 +51,8 @@ function Show-Scenario([string]$Scene) {
 
 switch ($Action) {
     "up" {
+        $env:DATA_DIR = $env:HOST_DATA_DIR
+        Invoke-Step "Record the scenarios for the Play button" { & $python scripts\make_scenario.py --record }
         Invoke-Step "Start the stack" { docker @compose up -d --build --wait }
         Write-Host "`nDashboard  http://localhost:8088"
         Write-Host "Grafana    http://localhost:3001"

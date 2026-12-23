@@ -8,8 +8,8 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up
 
 | Command | What it does | Time |
 |---|---|---|
-| `up` | Start the dashboard, API, Kafka, Postgres and Grafana | ~1 min |
-| `sim <scenario>` | Play one scenario in the dashboard | ~20 s |
+| `up` | Record the scenarios for the Play button, then start everything | ~2 min |
+| `sim <scenario>` | Play one scenario from the terminal | ~20 s |
 | `simall` | Play all 10, one after another | ~4 min |
 | `check` | Run all 10 without the screen, PASS / FAIL | ~10 s |
 | `camera` | Play the real camera clip | ~30 s |
@@ -18,8 +18,12 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up
 
 ## 1. Scenarios (dashboard)
 
-Open <http://localhost:8088> first. It switches to the playing scenario by itself, and the blue line
-above the map says what should happen. If you picked a camera by hand, reload the page.
+1. Open <http://localhost:8088>.
+2. Choose a scenario in the "Camera" list, for example "Near miss (simulated)".
+3. Press the green **Play** button. The blue line above the map says what should happen.
+
+Starting another one stops the running one. You can also start them from the terminal with `sim`; the
+page then switches by itself, unless you picked a camera by hand (reload the page).
 
 | # | Scenario | What happens | Expected |
 |---|---|---|---|
@@ -54,6 +58,7 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | U12 | Drag the timeline back, press play, then Live | The run and its alerts replay, then it follows the stream again |
 | U13 | Click a figure, then Follow | Speed, position and alert are shown; the view moves along |
 | U14 | Notify me: Sound, Desktop pop-up; play `near_miss` | A beep and a system notification for critical alerts |
+| U15 | Choose a scenario, press Play; press Play on another one halfway | It starts within a few seconds; the first one stops and its alerts are closed |
 
 ## 3. Automated tests
 
@@ -63,7 +68,7 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | Risk rules | `tests/test_risk.py` | Time to collision, distances, zones, driver filter |
 | Occlusion | `tests/test_occlusion.py` | A half-hidden parked forklift does not "move" |
 | Forecast | `tests/test_forecast*.py` | Model, baseline, early warning |
-| API | `tests/test_api.py`, `tests/test_replay.py` | Storage, duplicates, filters, WebSocket, replay |
+| API | `tests/test_{api,replay,demo}.py` | Storage, duplicates, filters, WebSocket, replay, Play button |
 | Vision | `tests/test_{detect,track,homography,kinematics,relabel,smartspaces}*.py` | Dataset, tracking, pixels to meters |
 | Dashboard | `web/src/**/*.test.ts*` | Map, feed, history, counters, live updates, timeline, pop-ups, camera picture, 3D coordinates |
 

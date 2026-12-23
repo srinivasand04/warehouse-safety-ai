@@ -20,9 +20,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from api.bus import EventSource, InMemoryBus, KafkaSource
+from api.bus import EventBus, EventSource, InMemoryBus, KafkaBus, KafkaSource
 from api.consumer import EventProcessor
 from api.db import create_all, make_engine, make_sessionmaker
+from api.demo import DemoPlayer
 from api.hub import LiveClient, LiveHub
 from api.maps import CameraMap, load_camera_maps
 from api.schemas import (
@@ -30,6 +31,7 @@ from api.schemas import (
     AlertEventOut,
     AlertOut,
     AlertPage,
+    DemoRun,
     Health,
     SnapshotMessage,
     Stats,
@@ -70,9 +72,11 @@ def create_app(
             commit_interval_s=float(acfg.get("commit_interval_s", 1.0)),
         )
         source: EventSource
+        demo_bus: EventBus
         if settings.event_bus == "memory":
             app.state.bus = bus or InMemoryBus()
             source = app.state.bus.source(*topics.values())
+            demo_bus = app.state.bus
         else:
             source = KafkaSource(
                 settings.kafka_bootstrap_servers,
@@ -80,10 +84,14 @@ def create_app(
                 group_id=acfg.get("group_id", "safefloor-api"),
                 auto_offset_reset=acfg.get("auto_offset_reset", "latest"),
             )
+            demo_bus = KafkaBus(settings.kafka_bootstrap_servers, "safefloor-demo")
         app.state.store, app.state.hub, app.state.processor = store, hub, processor
         app.state.bus_kind = settings.event_bus
         app.state.maps, app.state.map_images, app.state.videos = load_camera_maps(
             cfg.get("cameras") or {}, settings.data_path
+        )
+        app.state.demo = DemoPlayer(
+            demo_bus, topics, settings.data_path / acfg.get("demo_dir", "processed/demo")
         )
         task = asyncio.create_task(processor.run_forever(source), name="event-consumer")
         logger.info(
@@ -92,6 +100,7 @@ def create_app(
         try:
             yield
         finally:
+            await app.state.demo.stop()
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -101,7 +110,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(acfg.get("cors_origins", [])),
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST"],
         allow_headers=["*"],
     )
     app.include_router(router)
@@ -173,7 +182,25 @@ async def stats(
 @router.get("/cameras", response_model=list[CameraMap])
 async def cameras(request: Request) -> list[CameraMap]:
     """Configured cameras with floor-map calibration and danger zones."""
-    return list(request.app.state.maps.values())
+    demo: DemoPlayer = request.app.state.demo
+    return [
+        m.model_copy(update={"can_play": demo.path(m.camera_id).exists()})
+        for m in request.app.state.maps.values()
+    ]
+
+
+@router.post("/cameras/{camera_id}/play", response_model=DemoRun, status_code=202)
+async def play_recording(request: Request, camera_id: str) -> DemoRun:
+    """Play this camera's recorded run from the start, as if live. Replaces a running one."""
+    demo: DemoPlayer = request.app.state.demo
+    if camera_id not in request.app.state.maps or not demo.path(camera_id).exists():
+        raise HTTPException(status_code=404, detail=f"no recording for {camera_id}")
+    try:
+        run_id, duration_s = await demo.play(camera_id)
+    except Exception as exc:
+        logger.exception("Could not play %s", camera_id)
+        raise HTTPException(status_code=503, detail="could not start the recording") from exc
+    return DemoRun(camera_id=camera_id, run_id=run_id, duration_s=duration_s)
 
 
 @router.get("/cameras/{camera_id}/map.png", response_class=FileResponse)

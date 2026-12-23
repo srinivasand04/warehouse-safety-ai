@@ -127,6 +127,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .muted { color: var(--muted); }
 .mono { font-variant-numeric: tabular-nums; }
 
+/* --- play a recorded run --- */
+.play { display: inline-flex; align-items: center; gap: 0.6rem; }
+.play-btn { padding: 0.35rem 1rem; background: #1f7a3d; border-color: #34b363; color: #fff; font-weight: 700; }
+.play-btn:disabled { opacity: 0.7; }
+
 /* --- 3D view --- */
 .stage { min-width: 0; }
 .side { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; }

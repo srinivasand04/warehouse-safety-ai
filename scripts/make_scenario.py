@@ -3,6 +3,7 @@
     python scripts/make_scenario.py                    # near_miss -> outputs/track/Sim_NearMiss/
     python scripts/make_scenario.py --scenario all     # write every scenario
     python scripts/make_scenario.py --check            # run them all, print PASS / FAIL
+    python scripts/make_scenario.py --record           # for the dashboard's Play button
     python -m api.replay --tracks outputs/track/Sim_NearMiss/tracks.csv --forecast
 
 Why they exist: every forklift in the NVIDIA clips is parked, so the real video can never show a
@@ -14,14 +15,18 @@ from __future__ import annotations
 
 import argparse
 import csv
+import logging
 import math
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from core.config import PROJECT_ROOT, load_yaml
+from core.config import PROJECT_ROOT, get_settings, load_yaml
+
+logger = logging.getLogger("make_scenario")
 
 FPS = 15.0
 NOISE_M = 0.02
@@ -244,6 +249,36 @@ def check_all() -> int:
     return 1 if failed else 0
 
 
+def _record(camera: str, tracks: Path, folder: Path) -> None:
+    from api.demo import save_recording
+    from api.replay import build_engine, iter_run, load_tracks
+    from core.power import use_full_speed
+    from forecast.predictor import build_monitor
+
+    use_full_speed()
+    engine, manager = build_engine(load_yaml("configs/risk.yaml"))
+    try:
+        monitor = build_monitor(load_yaml("configs/forecast.yaml"), PROJECT_ROOT)
+    except FileNotFoundError as exc:
+        logger.warning("%s recorded without forecasts: %s", camera, exc)
+        monitor = None
+    run = iter_run(load_tracks(tracks), engine, manager, camera, "recording", monitor)
+    save_recording(run, folder / f"{camera}.jsonl")
+
+
+def record_all(folder: Path) -> int:
+    """Save every scenario, and the real clip if it was tracked, for the Play button."""
+    tracks = {sc.camera_id: write_scenario(n, _default_path(n)) for n, sc in SCENARIOS.items()}
+    real = PROJECT_ROOT / load_yaml("configs/stream.yaml")["replay"]["tracks_csv"]
+    if real.exists():
+        tracks = {real.parent.name: real} | tracks  # the longest first
+    with ProcessPoolExecutor(max_workers=3) as pool:  # 3: leaves room for the Docker build
+        for job in [pool.submit(_record, cam, path, folder) for cam, path in tracks.items()]:
+            job.result()
+    print(f"{len(tracks)} recordings written to {folder}")
+    return 0
+
+
 def _default_path(name: str) -> Path:
     return PROJECT_ROOT / "outputs" / "track" / SCENARIOS[name].camera_id / "tracks.csv"
 
@@ -253,7 +288,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenario", default="near_miss", choices=[*SCENARIOS, "all"])
     parser.add_argument("--out", help="output file (default: outputs/track/<camera>/tracks.csv)")
     parser.add_argument("--check", action="store_true", help="run all and print PASS / FAIL")
+    parser.add_argument("--record", action="store_true", help="save all for the Play button")
     args = parser.parse_args(argv)
+    if args.record:
+        demo_dir = load_yaml("configs/stream.yaml")["api"]["demo_dir"]
+        return record_all(get_settings().data_path / demo_dir)
     if args.check:
         return check_all()
     if args.out and args.scenario == "all":

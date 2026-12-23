@@ -4,6 +4,7 @@ import { AlertFeed } from "./components/AlertFeed";
 import { CameraFeed } from "./components/CameraFeed";
 import { FloorMap } from "./components/FloorMap";
 import { HistoryTable } from "./components/HistoryTable";
+import { cameraLabel, PlayPanel } from "./components/PlayPanel";
 import type { FocusRequest } from "./components/Scene3D";
 import { StatsBar } from "./components/StatsBar";
 import { ThreatToasts } from "./components/ThreatToasts";
@@ -91,10 +92,23 @@ export default function App() {
             Camera{" "}
             <select value={activeId} onChange={(e) => setCameraId(e.target.value)}>
               {cameraIds.map((id) => (
-                <option key={id}>{id}</option>
+                <option key={id} value={id}>
+                  {cameraLabel(id)}
+                </option>
               ))}
             </select>
           </label>
+        )}
+        {camera?.can_play && (
+          <PlayPanel
+            key={activeId}
+            camera={camera}
+            frame={live.frames[activeId] ?? null}
+            onPlay={() => {
+              setCameraId(activeId); // stay on this one while it plays
+              timeline.goLive();
+            }}
+          />
         )}
         <div className="btn-group" role="group" aria-label="Map type">
           <button aria-pressed={mode === "3d"} disabled={no3d} onClick={() => setMode("3d")}>
