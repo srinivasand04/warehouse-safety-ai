@@ -84,6 +84,12 @@ class Stats(BaseModel):
     by_status: dict[str, int]
 
 
+class DemoRun(BaseModel):
+    camera_id: str
+    run_id: str
+    duration_s: float
+
+
 class Health(BaseModel):
     status: Literal["ok", "degraded"]
     database: bool

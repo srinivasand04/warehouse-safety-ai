@@ -50,6 +50,7 @@ class CameraMap(BaseModel):
     expected: str | None = None  # test scenarios: what the viewer should see
     pose: CameraPose | None = None
     has_video: bool = False  # GET /cameras/{id}/video
+    can_play: bool = False  # POST /cameras/{id}/play
 
 
 def png_size(path: Path) -> tuple[int, int]:

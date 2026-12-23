@@ -105,6 +105,13 @@ export interface CameraMap {
   expected?: string | null; // test scenarios: what the viewer should see
   pose?: CameraPose | null;
   has_video?: boolean;
+  can_play?: boolean; // a recording can be started from the page
+}
+
+export interface DemoRun {
+  camera_id: string;
+  run_id: string;
+  duration_s: number;
 }
 
 // WebSocket server -> client
