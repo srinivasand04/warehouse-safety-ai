@@ -86,6 +86,7 @@ services:
     volumes:
       - "${HOST_DATA_DIR:-./data}/raw:/data/raw:ro"   # floor maps for the dashboard
       - "${HOST_DATA_DIR:-./data}/processed/demo:/data/processed/demo:ro"   # Play button
+      - "${HOST_DATA_DIR:-./data}/processed/staged:/data/processed/staged:ro"   # staged video
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     healthcheck:
@@ -94,6 +95,29 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+  # Tells people about critical alerts. Without the Telegram values in .env it only logs.
+  notifier:
+    profiles: [app]
+    build: .
+    command: ["python", "-m", "notify.main"]
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}   # the API creates the tables
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-safefloor}
+      POSTGRES_USER: ${POSTGRES_USER:-safefloor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      DATA_DIR: /data
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_SUPERVISOR_CHAT_ID: ${TELEGRAM_SUPERVISOR_CHAT_ID:-}
+      TELEGRAM_MANAGER_CHAT_ID: ${TELEGRAM_MANAGER_CHAT_ID:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
+    volumes:
+      - "${HOST_DATA_DIR:-./data}/raw:/data/raw:ro"   # floor plan for the picture
 
   web:
     profiles: [app]

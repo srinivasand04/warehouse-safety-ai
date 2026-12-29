@@ -3,6 +3,7 @@
     alerts        one row per alert, updated in place by each lifecycle event (current state)
     alert_events  append-only log of every event received; event_id is unique, so a Kafka
                   redelivery is detected and ignored (idempotent consumer)
+    incidents     critical alerts that people were told about, and who answered (notify/)
 
 Track positions are not stored: they are high-volume and only matter live.
 Schema changes go through Alembic (api/migrations); `create_all` is for tests / SQLite only.
@@ -11,8 +12,9 @@ Schema changes go through Alembic (api/migrations); `create_all` is for tests / 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -77,6 +79,39 @@ class AlertEventRow(Base):
     alert: Mapped[AlertRow] = relationship(back_populates="events")
 
     __table_args__ = (Index("ix_alert_events_alert_id", "alert_id"),)
+
+
+class IncidentRow(Base):
+    """No foreign key to `alerts`: the notifier may see an alert before the API stored it."""
+
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(400))  # same people, same run = one incident
+    alert_id: Mapped[str] = mapped_column(String(200))
+    camera_id: Mapped[str] = mapped_column(String(100))
+    run_id: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(20))
+    track_ids: Mapped[list[int]] = mapped_column(JsonType)
+    zone: Mapped[str | None] = mapped_column(String(100))
+    min_ttc_s: Mapped[float | None] = mapped_column(Float)
+    location_x_m: Mapped[float | None] = mapped_column(Float)
+    location_y_m: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    channel: Mapped[str] = mapped_column(String(20))  # telegram | log (= not sent)
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JsonType)  # to update them later
+    supervisor_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    manager_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(300))  # last delivery problem
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acked_by: Mapped[str | None] = mapped_column(String(100))
+    ack_shown: Mapped[bool] = mapped_column(Boolean)  # the messages show who answered
+
+    __table_args__ = (
+        Index("ix_incidents_created_at", "created_at"),
+        Index("ix_incidents_key", "key"),
+    )
 
 
 def make_engine(url: str) -> AsyncEngine:

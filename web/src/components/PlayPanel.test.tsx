@@ -15,7 +15,9 @@ describe("PlayPanel", () => {
 
   it("shows readable names", () => {
     expect(cameraLabel("Sim_DockLaneForklift")).toBe("Dock lane forklift (simulated)");
-    expect(cameraLabel("Camera_0025")).toBe("Camera_0025");
+    expect(cameraLabel("Camera_0025")).toBe("Camera 0025 (video)");
+    expect(cameraLabel("Staged_NearMiss")).toBe("Near miss (video, staged)");
+    expect(cameraLabel("Dock7")).toBe("Dock7");
   });
 
   it("starts the run and waits until its first frame arrives", async () => {

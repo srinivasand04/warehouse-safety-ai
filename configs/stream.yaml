@@ -30,12 +30,27 @@ api:                               # python -m api.main
 
 # Floor maps for the dashboard. Paths are under DATA_DIR (see .env); a missing file = grid only.
 cameras:
+  # Real video, but the forklift was made to drive (scripts/make_staged_video.py). Detection,
+  # tracking and forecast ran on the finished video. First in the list = shown first.
+  Staged_NearMiss:
+    sensor_id: Camera_0025
+    calibration: raw/smartspaces/Warehouse_001/calibration.json
+    floor_map: raw/smartspaces/Warehouse_001/map.png
+    video: processed/staged/Staged_NearMiss.mp4
+    tracks_csv: outputs/track/Staged_NearMiss/tracks.csv
+    view_bounds_m: [-9.5, 9.0, -15.0, 10.5]
+    risk_config: configs/risk.yaml
+    expected: "The forklift drives towards the walking person. The alarm comes first, then it brakes."
+    expected_alerts:
+      - {source: rule, kind: collision, severity: WARNING, track_ids: [0, 2]}
+      - {source: forecast, kind: collision, track_ids: [0, 2]}
   Camera_0025:
     calibration: raw/smartspaces/Warehouse_001/calibration.json  # NVIDIA: scale + offset
     floor_map: raw/smartspaces/Warehouse_001/map.png
-    video: raw/smartspaces/Warehouse_001/Camera_0025.mp4  # shown next to the 3D view, in sync
+    video: raw/smartspaces/Warehouse_001/Camera_0025.mp4  # shown on the dashboard, in sync
     view_bounds_m: [-9.5, 9.0, -15.0, 10.5]  # x_min, x_max, y_min, y_max: area the camera sees
     risk_config: configs/risk.yaml           # danger zones drawn on the map
+    expected_alerts: []
   # Simulated test scenarios (scripts/make_scenario.py), not video. `expected` is shown on screen.
   Sim_NearMiss: &sim
     sensor_id: Camera_0025
@@ -44,30 +59,52 @@ cameras:
     view_bounds_m: [-9.5, 9.0, -15.0, 10.5]
     risk_config: configs/risk.yaml
     expected: "Red forecast alert first, then a warning about 1 s later that turns critical (forklift #1, person #2)."
+    expected_alerts:
+      - {source: rule, kind: collision, severity: CRITICAL, track_ids: [1, 2]}
+      - {source: forecast, kind: collision, track_ids: [1, 2]}
   Sim_TwoPeople:
     <<: *sim
     expected: "Critical alerts for both workers, #2 and #3, as the forklift passes beside them."
+    expected_alerts:
+      - {source: rule, kind: collision, severity: CRITICAL, track_ids: [1, 2]}
+      - {source: rule, kind: collision, severity: CRITICAL, track_ids: [1, 3]}
+      - {source: forecast, kind: collision, track_ids: [1, 2]}
+      - {source: forecast, kind: collision, track_ids: [1, 3]}
   Sim_CloseCall:
     <<: *sim
     expected: "A forecast alert and a yellow warning. The rule warning must not turn critical: the forklift stops in time."
+    expected_alerts:
+      - {source: rule, kind: collision, severity: WARNING, track_ids: [1, 2]}
+      - {source: forecast, kind: collision, track_ids: [1, 2]}
   Sim_DockLane:
     <<: *sim
     expected: "One yellow warning while person #2 is inside the red dock lane. It closes after they leave."
+    expected_alerts:
+      - {source: rule, kind: zone, severity: WARNING, track_ids: [2]}
   Sim_DockLaneForklift:
     <<: *sim
     expected: "One critical dock-lane alert: person #2 is in the lane while a forklift drives there."
+    expected_alerts:
+      - {source: rule, kind: zone, severity: CRITICAL, track_ids: [2]}
   Sim_SafePass:
     <<: *sim
     expected: "No alert. Everybody keeps at least 6 m away."
+    expected_alerts: []
   Sim_ParkedForklift:
     <<: *sim
     expected: "No alert. The forklift is parked, so walking past it is fine."
+    expected_alerts: []
   Sim_Driver:
     <<: *sim
     expected: "No alert. Person #2 is the driver and turns grey."
+    expected_alerts: []
   Sim_DriverMoving:
     <<: *sim
     expected: "No alert. The forklift is already moving when it appears; person #2 is its driver (grey)."
+    expected_alerts: []
   Sim_WorkerInPath:
     <<: *sim
     expected: "Critical alert: person #2 stands in the forklift's path. They stay green: not the driver."
+    expected_alerts:
+      - {source: rule, kind: collision, severity: CRITICAL, track_ids: [1, 2]}
+      - {source: forecast, kind: collision, track_ids: [1, 2]}

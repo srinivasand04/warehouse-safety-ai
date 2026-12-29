@@ -1,0 +1,10 @@
+# Who is told about a critical alert, and when. Used by `python -m notify.main`.
+# The Telegram key and chat ids are secrets: they live in .env, not here.
+consumer_group: safefloor-notifier
+escalate_after_s: 120     # nobody pressed "I'm on it": tell the manager
+repeat_after_s: 300       # the same forklift and person send one message in this time
+max_alert_age_s: 30       # older alerts (service was off) are not sent: too late to act on
+give_up_after_s: 600      # stop trying to deliver a message after this time
+picture: true             # add a drawn floor map (never a camera picture)
+summary_at: "18:00"       # daily summary to the manager; empty = off
+timezone: UTC             # for summary_at, for example Europe/Amsterdam

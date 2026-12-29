@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
@@ -27,18 +27,22 @@ from api.demo import DemoPlayer
 from api.hub import LiveClient, LiveHub
 from api.maps import CameraMap, load_camera_maps
 from api.schemas import (
+    Acknowledge,
     AlertDetail,
     AlertEventOut,
     AlertOut,
     AlertPage,
     DemoRun,
     Health,
+    IncidentOut,
     SnapshotMessage,
     Stats,
 )
 from api.store import AlertFilter, AlertStore
 from core.config import Settings, get_settings, load_yaml
 from core.logging import setup_logging
+from notify.config import NotifyConfig
+from notify.store import IncidentStore
 
 logger = logging.getLogger("api")
 
@@ -63,7 +67,10 @@ def create_app(
         engine = make_engine(url)
         if url.startswith("sqlite"):
             await create_all(engine)  # dev/tests; Postgres uses `alembic upgrade head`
-        store = AlertStore(make_sessionmaker(engine))
+        sessions = make_sessionmaker(engine)
+        store = AlertStore(sessions)
+        app.state.incidents = IncidentStore(sessions)
+        app.state.notify = NotifyConfig.from_dict(load_yaml("configs/notify.yaml"))
         hub = LiveHub(queue_size=int(acfg.get("ws_queue_size", 256)))
         processor = EventProcessor(
             store,
@@ -177,6 +184,28 @@ async def stats(
 ) -> Stats:
     data = await _store(request).stats(AlertFilter(camera_id, run_id, since=since))
     return Stats.model_validate(data)
+
+
+@router.get("/incidents", response_model=list[IncidentOut])
+async def list_incidents(
+    request: Request,
+    camera_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[IncidentOut]:
+    """Critical alerts that people were told about, newest first."""
+    state = request.app.state
+    rows = await state.incidents.latest(camera_id, limit)
+    return [IncidentOut.from_row(r, state.notify.escalate_after_s) for r in rows]
+
+
+@router.post("/incidents/{incident_id}/ack", response_model=IncidentOut)
+async def acknowledge(request: Request, incident_id: int, body: Acknowledge) -> IncidentOut:
+    """The "I'm on it" button of the dashboard. If somebody was first, their name is returned."""
+    state = request.app.state
+    row, _ = await state.incidents.acknowledge(incident_id, body.by, datetime.now(UTC))
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"incident {incident_id} not found")
+    return IncidentOut.from_row(row, state.notify.escalate_after_s)
 
 
 @router.get("/cameras", response_model=list[CameraMap])

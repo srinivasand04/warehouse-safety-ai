@@ -14,7 +14,7 @@ import math
 import struct
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -38,6 +38,15 @@ class CameraPose(BaseModel):
     frame_height_px: int
 
 
+class ExpectedAlert(BaseModel):
+    """One alert that a recording must raise, for the dashboard's "Check the app" page."""
+
+    source: Literal["rule", "forecast"]
+    kind: Literal["collision", "zone"]
+    severity: Literal["WARNING", "CRITICAL"] | None = None  # None = either one is fine
+    track_ids: list[int]
+
+
 class CameraMap(BaseModel):
     camera_id: str
     has_image: bool
@@ -48,6 +57,7 @@ class CameraMap(BaseModel):
     view_bounds_m: tuple[float, float, float, float] | None = None  # x_min, x_max, y_min, y_max
     zones: list[ZoneOut] = []
     expected: str | None = None  # test scenarios: what the viewer should see
+    expected_alerts: list[ExpectedAlert] | None = None  # exactly these; None = not checked
     pose: CameraPose | None = None
     has_video: bool = False  # GET /cameras/{id}/video
     can_play: bool = False  # POST /cameras/{id}/play
@@ -105,6 +115,7 @@ def load_camera_maps(
             view_bounds_m=tuple(bounds) if bounds else None,
             zones=zones,
             expected=c.get("expected"),
+            expected_alerts=c.get("expected_alerts"),
         )
         img = _resolve(c["floor_map"], data_root) if c.get("floor_map") else None
         cal = _resolve(c["calibration"], data_root) if c.get("calibration") else None
