@@ -93,6 +93,20 @@ export interface CameraPose {
   frame_height_px: number;
 }
 
+/** One alert a recording must raise; severity null = either one is fine. */
+export interface ExpectedAlert {
+  source: "rule" | "forecast";
+  kind: "collision" | "zone";
+  severity: Severity | null;
+  track_ids: number[];
+}
+
+export interface Health {
+  status: string;
+  database: boolean;
+  consumer: string;
+}
+
 export interface CameraMap {
   camera_id: string;
   has_image: boolean;
@@ -103,9 +117,28 @@ export interface CameraMap {
   view_bounds_m: [number, number, number, number] | null; // x_min, x_max, y_min, y_max
   zones: Zone[];
   expected?: string | null; // test scenarios: what the viewer should see
+  expected_alerts?: ExpectedAlert[] | null; // exactly these; null = not checked
   pose?: CameraPose | null;
   has_video?: boolean;
   can_play?: boolean; // a recording can be started from the page
+}
+
+export interface Incident {
+  id: number;
+  alert_id: string;
+  camera_id: string;
+  run_id: string;
+  kind: "collision" | "zone";
+  track_ids: number[];
+  zone: string | null;
+  created_at: string;
+  channel: string; // "telegram", or "log" while Telegram is not set up
+  supervisor_sent_at: string | null;
+  manager_sent_at: string | null;
+  error: string | null;
+  acked_at: string | null;
+  acked_by: string | null;
+  escalate_at: string;
 }
 
 export interface DemoRun {

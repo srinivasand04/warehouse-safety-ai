@@ -269,9 +269,13 @@ def _record(camera: str, tracks: Path, folder: Path) -> None:
 def record_all(folder: Path) -> int:
     """Save every scenario, and the real clip if it was tracked, for the Play button."""
     tracks = {sc.camera_id: write_scenario(n, _default_path(n)) for n, sc in SCENARIOS.items()}
-    real = PROJECT_ROOT / load_yaml("configs/stream.yaml")["replay"]["tracks_csv"]
-    if real.exists():
-        tracks = {real.parent.name: real} | tracks  # the longest first
+    cfg = load_yaml("configs/stream.yaml")
+    staged = [c["tracks_csv"] for c in cfg["cameras"].values() if c.get("tracks_csv")]
+    for real in (PROJECT_ROOT / p for p in [*staged, cfg["replay"]["tracks_csv"]]):
+        if real.exists():
+            tracks = {real.parent.name: real} | tracks  # the longest first
+        else:
+            logger.warning("%s not found, so that video cannot be played", real)
     with ProcessPoolExecutor(max_workers=3) as pool:  # 3: leaves room for the Docker build
         for job in [pool.submit(_record, cam, path, folder) for cam, path in tracks.items()]:
             job.result()

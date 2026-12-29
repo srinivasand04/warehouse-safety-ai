@@ -7,12 +7,15 @@ One command per thing to try. Works from the main folder and from a git worktree
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 simall   # all 10 in a row, on screen
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 check    # all 10, PASS / FAIL, no screen
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera clip
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 staged   # build the near-miss video
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # all automated tests
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 telegram # find your Telegram chat id
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 summary  # send the 24 h summary now
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 down     # stop (data is kept)
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("up", "sim", "simall", "check", "camera", "test", "down")]
+    [ValidateSet("up", "sim", "simall", "check", "camera", "staged", "test", "telegram", "summary", "down")]
     [string]$Action,
     [Parameter(Position = 1)]
     [ValidateSet("near_miss", "two_people", "close_call", "dock_lane", "dock_lane_forklift",
@@ -71,6 +74,14 @@ switch ($Action) {
             & $python -m api.replay --forecast
         }
     }
+    "staged" {
+        $env:DATA_DIR = $env:HOST_DATA_DIR
+        Invoke-Step "Make the video" { & $python scripts\make_staged_video.py }
+        Invoke-Step "Detect and track in it, like in any camera video" {
+            & $python -m vision.track.run --source processed/staged/Staged_NearMiss.mp4 --no-video
+        }
+        Write-Host "Now run: demo.ps1 up"
+    }
     "test" {
         Push-Location web
         if (-not (Test-Path node_modules)) { Invoke-Step "Install web packages" { npm ci } }
@@ -108,6 +119,14 @@ switch ($Action) {
         $jobs | Remove-Job
         if ($failed) { Write-Host "`n$failed GROUP(S) FAILED" -ForegroundColor Red; exit 1 }
         Write-Host "`nALL TESTS PASSED" -ForegroundColor Green
+    }
+    "telegram" {
+        # Telegram gives each message to one listener only. "up" starts the notifier again.
+        Invoke-Step "Pause the notifier" { docker @compose stop notifier }
+        Invoke-Step "Find your Telegram chat id" { & $python -m notify.setup --env-file $envFile }
+    }
+    "summary" {
+        Invoke-Step "Send the summary" { docker @compose exec -T notifier python -m notify.main --summary }
     }
     "down" { Invoke-Step "Stop the stack" { docker @compose stop } }
 }

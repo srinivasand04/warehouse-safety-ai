@@ -29,12 +29,15 @@ api = [                            # Step 5: streaming + dashboard backend
     "asyncpg>=0.29",
     "alembic>=1.13",
     "scipy>=1.11",                 # risk engine (k-d tree) used by the replay
+    "httpx>=0.27",                 # notifier: Telegram
+    "pillow>=10.1",                # notifier: floor map picture
+    "tzdata",
 ]
 forecast = ["torch>=2.4", "matplotlib>=3.8", "scipy>=1.11"]     # Step 4: GAT+GRU in plain PyTorch
 mlops = ["mlflow>=3.0", "onnx>=1.16", "onnxruntime>=1.18", "onnxslim>=0.1.60", "psutil>=5.9"]   # Step 6
 
 [tool.setuptools.packages.find]
-include = ["core*", "vision*", "forecast*", "risk*", "api*"]
+include = ["core*", "vision*", "forecast*", "risk*", "api*", "notify*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

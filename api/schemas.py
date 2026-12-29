@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.db import AlertEventRow, AlertRow
+from api.db import AlertEventRow, AlertRow, IncidentRow
 from api.events import AlertMessage, TrackFrame
+from notify.store import aware
 
 
 class AlertOut(BaseModel):
@@ -82,6 +83,39 @@ class Stats(BaseModel):
     by_kind: dict[str, int]
     by_source: dict[str, int]
     by_status: dict[str, int]
+
+
+class IncidentOut(BaseModel):
+    """Who was told about a critical alert. Chat ids and message texts stay inside."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    alert_id: str
+    camera_id: str
+    run_id: str
+    kind: str
+    track_ids: list[int]
+    zone: str | None
+    created_at: datetime
+    channel: str
+    supervisor_sent_at: datetime | None
+    manager_sent_at: datetime | None
+    error: str | None
+    acked_at: datetime | None
+    acked_by: str | None
+    escalate_at: datetime
+
+    @classmethod
+    def from_row(cls, row: IncidentRow, escalate_after_s: float) -> IncidentOut:
+        data = {c: getattr(row, c) for c in cls.model_fields if hasattr(row, c)}
+        for c in ("created_at", "supervisor_sent_at", "manager_sent_at", "acked_at"):
+            data[c] = aware(data[c]) if data[c] else None
+        return cls(**data, escalate_at=data["created_at"] + timedelta(seconds=escalate_after_s))
+
+
+class Acknowledge(BaseModel):
+    by: str = Field("Dashboard", min_length=1, max_length=100)
 
 
 class DemoRun(BaseModel):

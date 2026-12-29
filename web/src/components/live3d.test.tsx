@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { makeAlert, makeFrame, makeUpdate } from "../test/fixtures";
 import type { CameraMap } from "../types";
 import { CameraFeed } from "./CameraFeed";
+import { LeadTime } from "./LeadTime";
 import Scene3D from "./Scene3D";
 import { ThreatToasts } from "./ThreatToasts";
 
@@ -36,9 +37,33 @@ describe("CameraFeed", () => {
     expect(pause).toHaveBeenCalled();
   });
 
+  it("draws danger areas and predicted paths in the large view only", () => {
+    const pose = { position_m: [0, 0, 3], forward: [1, 0, 0], vertical_fov_deg: 40, frame_width_px: 1920, frame_height_px: 1080 } as CameraMap["pose"];
+    const cam: CameraMap = { ...camera, pose, zones: [{ name: "z", polygon_m: [[5, -1], [9, -1], [9, 1]] }] };
+    const f = makeFrame(50);
+    f.objects = [{ ...f.objects[0], x_m: 6, future: [[7, 0], [8, 0]], box: [10, 20, 110, 220] }];
+    const props = { camera: cam, frame: f, alerts: [makeAlert({ severity: "CRITICAL" })], moving: true, speed: 1 };
+    const { container, rerender } = render(<CameraFeed {...props} />);
+    expect(container.querySelector(".video-zone, .video-path")).toBeNull();
+    rerender(<CameraFeed {...props} large />);
+    expect(container.querySelectorAll(".video-zone")).toHaveLength(1);
+    expect(container.querySelectorAll(".video-path-critical")).toHaveLength(1);
+    expect(screen.getByText("forklift #3")).toBeInTheDocument();
+  });
+
+  it("LeadTime shows the countdown, then how early the warning was", () => {
+    const w = { trackIds: [3, 7], leadS: 2.8, leftS: 1.25 };
+    const { rerender } = render(<LeadTime warning={w} seen />);
+    expect(screen.getByText(/Collision in 1\.[23] s/)).toBeInTheDocument();
+    rerender(<LeadTime warning={{ ...w, leftS: 0 }} seen />);
+    expect(screen.getByText("Warned 2.8 s ahead")).toBeInTheDocument();
+    rerender(<LeadTime warning={null} seen />);
+    expect(screen.getByText("No collision predicted")).toBeInTheDocument();
+  });
+
   it("says so when a camera has no video", () => {
     render(<CameraFeed camera={{ ...camera, has_video: false }} frame={frame} alerts={[]} moving speed={1} />);
-    expect(screen.getByText(/simulated scenario/)).toBeInTheDocument();
+    expect(screen.getByText(/positions only/)).toBeInTheDocument();
   });
 });
 

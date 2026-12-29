@@ -42,6 +42,12 @@ class Settings(BaseSettings):
 
     roboflow_api_key: SecretStr = SecretStr("")
 
+    # Alert messages (notify/). Empty = messages are only logged.
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_supervisor_chat_id: str = ""
+    telegram_manager_chat_id: str = ""  # empty = the supervisor's chat
+    telegram_api_url: str = "https://api.telegram.org"
+
     @property
     def data_path(self) -> Path:
         """Absolute data directory (relative paths resolve against the project root)."""

@@ -14,6 +14,9 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 up
 | `check` | Run all 10 without the screen, PASS / FAIL | ~10 s |
 | `camera` | Play the real camera clip | ~30 s |
 | `test` | All automated tests | ~1 min |
+| `staged` | Build the near-miss video and run the detector on it (needs the clip, the v4 weights and ffmpeg); then `up` | ~2 min |
+| `telegram` | Find your Telegram chat id ([setup](ALERTS.md)) | ~1 min |
+| `summary` | Send the summary of the last 24 hours now | ~5 s |
 | `down` | Stop everything (data is kept) | ~10 s |
 
 ## 1. Scenarios (dashboard)
@@ -59,6 +62,13 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | U13 | Click a figure, then Follow | Speed, position and alert are shown; the view moves along |
 | U14 | Notify me: Sound, Desktop pop-up; play `near_miss` | A beep and a system notification for critical alerts |
 | U15 | Choose a scenario, press Play; press Play on another one halfway | It starts within a few seconds; the first one stops and its alerts are closed |
+| U16 | Play "Near miss" | Red frame "Floor siren ON"; "Who was told" shows the supervisor and a countdown |
+| U17 | Press "I'm on it" on the phone or the dashboard | Both show who answered; the manager gets nothing |
+| U18 | Play it again and wait 2 minutes | The manager is told, once |
+| U19 | Camera "Near miss (video, staged)", Play | The video fills the page; red "Collision in 1.6 s" counts down before the forklift brakes, then green "Warned 1.6 s ahead" |
+| U20 | Press "✓ Check the app", then "Start the check" (about 3 minutes) | All 12 scenarios are played one after the other, each says PASS; the end says "Everything works" |
+
+U17 (phone) and U18 need Telegram, see [ALERTS.md](ALERTS.md).
 
 ## 3. Automated tests
 
@@ -69,6 +79,8 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | Occlusion | `tests/test_occlusion.py` | A half-hidden parked forklift does not "move" |
 | Forecast | `tests/test_forecast*.py` | Model, baseline, early warning |
 | API | `tests/test_{api,replay,demo}.py` | Storage, duplicates, filters, WebSocket, replay, Play button |
+| Staged video | `tests/test_staged_video.py` | Forklift movement, cut-out, filled floor |
+| Alert messages | `tests/test_notify.py` | Supervisor, manager, answers, retries, restart, strangers, secret key, picture, summary |
 | Vision | `tests/test_{detect,track,homography,kinematics,relabel,smartspaces}*.py` | Dataset, tracking, pixels to meters |
 | Dashboard | `web/src/**/*.test.ts*` | Map, feed, history, counters, live updates, timeline, pop-ups, camera picture, 3D coordinates |
 

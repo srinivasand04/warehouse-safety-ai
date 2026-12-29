@@ -46,6 +46,24 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 camera   # real camera
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every automated test
 ```
 
+**Which video does it run on, and how early does it warn?**
+
+- The detector learned from real warehouse **photos** (Roboflow) and computer-made warehouse
+  **video** (NVIDIA). The demo camera is in a warehouse that was kept out of the training. It has not
+  been tested on video from a real CCTV camera yet.
+- It accepts any video file, or a camera address (`--source rtsp://...`). A new camera needs one
+  setup step: at least four measured floor points (`configs/track.yaml`), so that pixels become meters.
+- The forecast looks 3 seconds ahead. In the five dangerous meetings of the simulated scenarios the
+  first alert came 1.9 to 3.7 s before the closest point.
+- "Near miss (video, staged)" is the demo clip with the forklift made to drive
+  (`scripts/make_staged_video.py`), because no forklift moves in the original. Detection, tracking and
+  forecast ran on the finished video: the alarm came **1.6 s** before the predicted collision. The
+  person starts walking only 1.6 s before the alarm, so there was little to see earlier.
+- The dashboard plays recorded runs. On a laptop without a graphics card the full detector handles
+  about 7 frames per second (the small ONNX version 16), so live use needs a GPU or that version.
+
+**Alerts on your phone (Telegram): [`docs/ALERTS.md`](docs/ALERTS.md).**
+
 **Test guide with all scenarios and expected results: [`docs/TESTING.md`](docs/TESTING.md).**
 
 Dashboard: <http://localhost:8088>: choose a scenario and press **Play**. Grafana: <http://localhost:3001>. API docs: <http://localhost:8000/docs>.
@@ -64,6 +82,7 @@ Dashboard: <http://localhost:8088>: choose a scenario and press **Play**. Grafan
 | `forecast/`  | Scene graph, GAT+GRU model, training, eval      |
 | `risk/`      | TTC + zone rules                                |
 | `api/`       | FastAPI + Kafka consumers/producers             |
+| `notify/`    | Alert messages: supervisor, then manager        |
 | `web/`       | React + TypeScript dashboard                    |
 | `configs/`   | YAML configs for pipelines and experiments      |
 | `infra/`     | Grafana provisioning                            |

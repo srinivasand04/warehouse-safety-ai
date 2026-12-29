@@ -56,5 +56,12 @@ def test_only_the_driver_is_drawn_as_driver(name: str, driver_ids: set[int], tmp
 def test_dashboard_knows_every_scenario() -> None:
     cameras = load_yaml("configs/stream.yaml")["cameras"]
     for sc in ms.SCENARIOS.values():
-        assert cameras[sc.camera_id]["expected"], sc.camera_id
+        cam = cameras[sc.camera_id]
+        assert cam["expected"], sc.camera_id
+        # The dashboard's check must want the same alerts as this test.
+        want = cam["expected_alerts"]
+        rules = [a for a in want if a["source"] == "rule"]
+        rule = {(a["kind"], a["severity"], tuple(a["track_ids"])) for a in rules}
+        early = {tuple(a["track_ids"]) for a in want if a["source"] == "forecast"}
+        assert (rule, early) == (sc.rule_alerts, sc.forecast_pairs), sc.camera_id
     assert len({s.camera_id for s in ms.SCENARIOS.values()}) == len(ms.SCENARIOS)
