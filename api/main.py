@@ -15,17 +15,19 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
+from api.auth import COOKIE, SESSION_S, Auth, AuthMiddleware, TooManyAttempts, session_token
 from api.bus import EventBus, EventSource, InMemoryBus, KafkaBus, KafkaSource
 from api.consumer import EventProcessor
 from api.db import create_all, make_engine, make_sessionmaker
 from api.demo import DemoPlayer
 from api.hub import LiveClient, LiveHub
 from api.maps import CameraMap, load_camera_maps
+from api.pictures import MAX_BYTES, PictureStore
 from api.schemas import (
     Acknowledge,
     AlertDetail,
@@ -35,6 +37,8 @@ from api.schemas import (
     DemoRun,
     Health,
     IncidentOut,
+    LoginIn,
+    SessionOut,
     SnapshotMessage,
     Stats,
 )
@@ -45,6 +49,7 @@ from notify.config import NotifyConfig
 from notify.store import IncidentStore
 
 logger = logging.getLogger("api")
+JANITOR_EVERY_S = 5.0
 
 Severity = Literal["WARNING", "CRITICAL"]
 Status = Literal["open", "closed"]
@@ -101,6 +106,8 @@ def create_app(
             demo_bus, topics, settings.data_path / acfg.get("demo_dir", "processed/demo")
         )
         task = asyncio.create_task(processor.run_forever(source), name="event-consumer")
+        live = [cam_id for cam_id, m in app.state.maps.items() if m.live]
+        janitor = asyncio.create_task(_close_abandoned(processor, live), name="janitor")
         logger.info(
             "API started (bus=%s, db=%s)", settings.event_bus, engine.url.render_as_string()
         )
@@ -108,15 +115,21 @@ def create_app(
             yield
         finally:
             await app.state.demo.stop()
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            for t in (janitor, task):
+                t.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await t
             await engine.dispose()
 
     app = FastAPI(title="Warehouse SafetyAI API", version="0.1.0", lifespan=lifespan)
-    app.add_middleware(
+    origins = list(acfg.get("cors_origins", []))
+    auth = app.state.auth = Auth(settings.dashboard_password.get_secret_value())
+    app.state.pictures = PictureStore()
+    app.add_middleware(AuthMiddleware, auth=auth, origins=origins)
+    app.add_middleware(  # added last = runs first, so refusals carry the CORS headers too
         CORSMiddleware,
-        allow_origins=list(acfg.get("cors_origins", [])),
+        allow_origins=origins,
+        allow_credentials=True,  # the session cookie
         allow_methods=["GET", "POST"],
         allow_headers=["*"],
     )
@@ -144,6 +157,36 @@ async def health(request: Request) -> JSONResponse:
         ws_clients=len(state.hub.clients),
     )
     return JSONResponse(body.model_dump(), status_code=200 if db_ok else 503)
+
+
+@router.get("/session", response_model=SessionOut)
+async def session(request: Request) -> SessionOut:
+    auth: Auth = request.app.state.auth
+    token = session_token(request.headers.get("cookie"))
+    return SessionOut(login_required=auth.required, logged_in=auth.valid(token))
+
+
+@router.post("/login", status_code=204)
+async def login(request: Request, body: LoginIn, response: Response) -> None:
+    try:
+        token = request.app.state.auth.login(body.password)
+    except TooManyAttempts as exc:
+        raise HTTPException(status_code=429, detail="too many attempts, wait a minute") from exc
+    if token is None:
+        raise HTTPException(status_code=401, detail="wrong password")
+    response.set_cookie(
+        COOKIE,
+        token,
+        max_age=SESSION_S,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",
+    )
+
+
+@router.post("/logout", status_code=204)
+async def logout(response: Response) -> None:
+    response.delete_cookie(COOKIE, httponly=True, samesite="strict")
 
 
 @router.get("/alerts", response_model=AlertPage)
@@ -237,7 +280,9 @@ async def camera_map_image(request: Request, camera_id: str) -> FileResponse:
     path = request.app.state.map_images.get(camera_id)
     if path is None:
         raise HTTPException(status_code=404, detail=f"no floor map for {camera_id}")
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+    return FileResponse(
+        path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"}
+    )
 
 
 @router.get("/cameras/{camera_id}/video", response_class=FileResponse)
@@ -247,6 +292,32 @@ async def camera_video(request: Request, camera_id: str) -> FileResponse:
     if path is None:
         raise HTTPException(status_code=404, detail=f"no video for {camera_id}")
     return FileResponse(path, media_type="video/mp4")
+
+
+@router.put("/cameras/{camera_id}/pictures/{run_id}/{frame}", status_code=204)
+async def put_picture(request: Request, camera_id: str, run_id: str, frame: int) -> None:
+    """The live camera program sends each checked picture here."""
+    cam = request.app.state.maps.get(camera_id)
+    if cam is None or not cam.live:
+        raise HTTPException(status_code=404, detail=f"{camera_id} is not a live camera")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BYTES:
+            raise HTTPException(status_code=413, detail="picture too large")
+    try:
+        request.app.state.pictures.put(camera_id, run_id, frame, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/cameras/{camera_id}/pictures/{run_id}/{frame}")
+async def get_picture(request: Request, camera_id: str, run_id: str, frame: int) -> Response:
+    """The picture of exactly this frame, so that the boxes fit."""
+    jpeg = request.app.state.pictures.get(camera_id, run_id, frame)
+    if jpeg is None:
+        raise HTTPException(status_code=404, detail="this picture is no longer kept")
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.websocket("/ws/live")
@@ -277,6 +348,17 @@ async def live(ws: WebSocket, camera_id: str | None = None) -> None:
         pass
     finally:
         hub.disconnect(client)
+
+
+async def _close_abandoned(processor: EventProcessor, cameras: list[str]) -> None:
+    while True:
+        await asyncio.sleep(JANITOR_EVERY_S)
+        if processor.state != "running":
+            continue  # no connection to the event stream: nobody knows if the camera is silent
+        try:
+            await processor.close_abandoned(cameras)
+        except Exception:
+            logger.exception("Could not close abandoned alerts")
 
 
 async def _pump(ws: WebSocket, client: LiveClient) -> None:

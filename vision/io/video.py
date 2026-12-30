@@ -10,6 +10,7 @@ import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
@@ -32,6 +33,14 @@ class Frame:
     index: int  # index in the source video (not after stride)
     timestamp_s: float  # index / fps; used later for speed (m/s) and TTC
     image: np.ndarray  # BGR, HxWx3, uint8
+
+
+def safe_name(source: str | Path) -> str:
+    """For logs: a camera address can hold a user name, password or key; only the host is shown."""
+    if not is_stream(source):
+        return str(source)
+    url = urlsplit(str(source))
+    return f"{url.scheme}://{url.hostname or '?'}/..."
 
 
 def is_stream(source: str | Path) -> bool:
@@ -62,12 +71,12 @@ class VideoReader:
     def open(self) -> None:
         cap = cv2.VideoCapture(self.source)
         if not cap.isOpened():
-            raise RuntimeError(f"OpenCV could not open video source: {self.source}")
+            raise RuntimeError(f"OpenCV could not open video source: {safe_name(self.source)}")
         self._cap = cap
         info = self.info
         logger.info(
             "Opened %s: %dx%d @ %.2f fps, frames=%d",
-            self.source,
+            safe_name(self.source),
             info.width,
             info.height,
             info.fps,

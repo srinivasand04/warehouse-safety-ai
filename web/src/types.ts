@@ -101,6 +101,11 @@ export interface ExpectedAlert {
   track_ids: number[];
 }
 
+export interface Session {
+  login_required: boolean;
+  logged_in: boolean;
+}
+
 export interface Health {
   status: string;
   database: boolean;
@@ -119,6 +124,7 @@ export interface CameraMap {
   expected?: string | null; // test scenarios: what the viewer should see
   expected_alerts?: ExpectedAlert[] | null; // exactly these; null = not checked
   pose?: CameraPose | null;
+  live?: boolean; // a real camera: pictures arrive one by one
   has_video?: boolean;
   can_play?: boolean; // a recording can be started from the page
 }

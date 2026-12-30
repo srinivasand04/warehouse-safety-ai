@@ -59,6 +59,7 @@ class CameraMap(BaseModel):
     expected: str | None = None  # test scenarios: what the viewer should see
     expected_alerts: list[ExpectedAlert] | None = None  # exactly these; None = not checked
     pose: CameraPose | None = None
+    live: bool = False  # a camera: pictures come from vision.live
     has_video: bool = False  # GET /cameras/{id}/video
     can_play: bool = False  # POST /cameras/{id}/play
 
@@ -116,6 +117,7 @@ def load_camera_maps(
             zones=zones,
             expected=c.get("expected"),
             expected_alerts=c.get("expected_alerts"),
+            live=bool(c.get("live")),
         )
         img = _resolve(c["floor_map"], data_root) if c.get("floor_map") else None
         cal = _resolve(c["calibration"], data_root) if c.get("calibration") else None

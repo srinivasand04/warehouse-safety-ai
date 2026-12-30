@@ -66,6 +66,9 @@ S6 to S9 matter as much as the others: an alarm that rings for nothing gets igno
 | U17 | Press "I'm on it" on the phone or the dashboard | Both show who answered; the manager gets nothing |
 | U18 | Play it again and wait 2 minutes | The manager is told, once |
 | U19 | Camera "Near miss (video, staged)", Play | The video fills the page; red "Collision in 1.6 s" counts down before the forklift brakes, then green "Warned 1.6 s ahead" |
+| U21 | `demo.ps1 live`, then camera "Live camera" | The video plays with boxes, red countdown at the near miss; it repeats |
+| U22 | Stop it with Ctrl+C | After 5 s: "Camera lost. Nobody is being watched." |
+| U23 | Set `DASHBOARD_PASSWORD` in `.env`, run `demo.ps1 up` | The dashboard asks for the password; "Log out" is at the top right |
 | U20 | Press "✓ Check the app", then "Start the check" (about 3 minutes) | All 12 scenarios are played one after the other, each says PASS; the end says "Everything works" |
 
 U17 (phone) and U18 need Telegram, see [ALERTS.md](ALERTS.md).

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, request } from "./api";
 import { checkCamera, type CheckResult } from "./appCheck";
 import type { LiveState } from "./liveState";
 import type { CameraMap } from "./types";
@@ -16,7 +16,7 @@ async function checkSystem(cameras: CameraMap[], live: LiveState): Promise<Syste
   const videos = cameras.filter((c) => c.has_video);
   const loads = await Promise.all(
     videos.map((c) =>
-      fetch(api.videoUrl(c.camera_id), { headers: { Range: "bytes=0-99" } })
+      request(api.videoUrl(c.camera_id), { headers: { Range: "bytes=0-99" } })
         .then((r) => r.ok)
         .catch(() => false),
     ),

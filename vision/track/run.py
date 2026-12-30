@@ -16,6 +16,7 @@ import statistics
 import sys
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ from core.logging import setup_logging
 from core.power import use_full_speed
 from vision.detect.evaluate import resolve_device
 from vision.geometry.homography import FloorMap, GroundPlane, camera_floor_position
-from vision.io.video import VideoReader, is_stream
+from vision.io.video import VideoReader, is_stream, safe_name
 from vision.track.detector import UltralyticsDetector
 from vision.track.kinematics import KinematicsEstimator
 from vision.track.occlusion import OcclusionConfig, OcclusionGuard
@@ -55,6 +56,52 @@ def build_ground_plane(cal: dict[str, Any], data_root: Path) -> GroundPlane:
     if kind == "points":
         return GroundPlane.from_correspondences(cal["image_points"], cal["world_points"])
     raise ValueError(f"Unknown calibration type: {kind}")
+
+
+def build_detector(cfg: dict[str, Any]) -> UltralyticsDetector:
+    """From configs/track.yaml. Raises FileNotFoundError without trained weights."""
+    det_cfg = cfg["detector"]
+    weights = det_cfg["weights"]
+    if len(Path(weights).parts) > 1:  # a path, not a bare Ultralytics model name
+        weights = str(_project_path(weights))
+        if not Path(weights).exists():
+            raise FileNotFoundError(f"Weights not found: {weights}")
+    return UltralyticsDetector(
+        weights,
+        det_cfg["class_map"],
+        [c.lower() for c in cfg["target_classes"]],
+        conf=det_cfg["conf"],
+        imgsz=det_cfg["imgsz"],
+        device=resolve_device(det_cfg["device"]),
+    )
+
+
+def build_pipeline(
+    cfg: dict[str, Any],
+    detector: UltralyticsDetector,
+    plane: GroundPlane,
+    bounds: Sequence[float] | None,
+    fps: float,
+) -> TrackingPipeline:
+    """A fresh tracker for one video or camera connection; fps = pictures processed per second."""
+    from trackers import ByteTrackTracker
+
+    occ = cfg.get("occlusion") or {}
+    guard = (
+        OcclusionGuard(OcclusionConfig(**{**occ, "classes": tuple(occ.get("classes", ()))}))
+        if occ
+        else None
+    )
+    return TrackingPipeline(
+        detector,
+        ByteTrackTracker(frame_rate=fps, **cfg["tracker"]),
+        plane,
+        KinematicsEstimator(**cfg["kinematics"]),
+        detector.class_names,
+        floor_bounds_m=tuple(bounds) if bounds else None,
+        pixel_std=tuple(cfg.get("pixel_std", (5.0, 10.0))),
+        occlusion=guard,
+    )
 
 
 def summarize(records: list[TrackRecord], min_duration_s: float) -> dict[str, Any]:
@@ -105,27 +152,17 @@ def main(argv: list[str] | None = None) -> int:
 
     source_cfg = args.source or cfg["source"]
     source = source_cfg if is_stream(source_cfg) else str(_data_path(source_cfg, data_root))
-    det_cfg = dict(cfg["detector"])
     if args.weights:
-        det_cfg["weights"] = args.weights
+        cfg["detector"]["weights"] = args.weights
         if "safefloor" in args.weights or args.weights.endswith("best.pt"):
-            det_cfg["class_map"] = {c: c for c in cfg["target_classes"]}
-    weights = det_cfg["weights"]
-    if len(Path(weights).parts) > 1:  # a path, not a bare Ultralytics model name
-        weights = str(_project_path(weights))
-        if not Path(weights).exists():
-            logger.error("Weights not found: %s", weights)
-            return 1
-
-    classes = [c.lower() for c in cfg["target_classes"]]
-    detector = UltralyticsDetector(
-        weights,
-        det_cfg["class_map"],
-        classes,
-        conf=det_cfg["conf"],
-        imgsz=det_cfg["imgsz"],
-        device=resolve_device(det_cfg["device"]),
-    )
+            cfg["detector"]["class_map"] = {c: c for c in cfg["target_classes"]}
+    det_cfg = cfg["detector"]
+    try:
+        detector = build_detector(cfg)
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        return 1
+    classes = detector.class_names
     cal = cfg["calibration"]
     plane = build_ground_plane(cal, data_root)
     floor_map = None
@@ -141,8 +178,6 @@ def main(argv: list[str] | None = None) -> int:
         c = camera_floor_position(sensor["extrinsicMatrix"])
         camera_xy = (float(c[0]), float(c[1]))
 
-    from trackers import ByteTrackTracker
-
     out_dir = _project_path(cfg["output"]["dir"]) / Path(source_cfg).stem
     out_dir.mkdir(parents=True, exist_ok=True)
     min_dur = float(cfg["output"].get("min_track_duration_s", 1.0))
@@ -152,25 +187,8 @@ def main(argv: list[str] | None = None) -> int:
     t_start = time.perf_counter()
     with VideoReader(source) as reader:
         info = reader.info
-        tracker = ByteTrackTracker(frame_rate=info.fps / stride, **cfg["tracker"])
         bounds = cal.get("floor_bounds_m")
-        kinematics = KinematicsEstimator(**cfg["kinematics"])
-        occ = cfg.get("occlusion") or {}
-        guard = (
-            OcclusionGuard(OcclusionConfig(**{**occ, "classes": tuple(occ.get("classes", ()))}))
-            if occ
-            else None
-        )
-        pipeline = TrackingPipeline(
-            detector,
-            tracker,
-            plane,
-            kinematics,
-            classes,
-            floor_bounds_m=tuple(bounds) if bounds else None,
-            pixel_std=tuple(cfg.get("pixel_std", (5.0, 10.0))),
-            occlusion=guard,
-        )
+        pipeline = build_pipeline(cfg, detector, plane, bounds, info.fps / stride)
         start_s = args.start if args.start is not None else float(cfg.get("start_s", 0))
         duration = args.duration if args.duration is not None else cfg.get("duration_s")
         max_frames = None if duration is None else math.ceil(duration * info.fps / stride)
@@ -226,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         title=Path(source_cfg).stem,
     )
     summary = {
-        "source": source_cfg,
+        "source": safe_name(source_cfg),
         "weights": det_cfg["weights"],
         "frames": n,
         "video_seconds": round(n * stride / info.fps, 1),
@@ -235,8 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         "track_records": len(records),
         "tracks_plotted": n_plotted,
         "dropped_detections": pipeline.dropped,
-        "rejected_position_jumps": kinematics.rejected_total,
-        "occluded_boxes_corrected": guard.corrected_total if guard else 0,
+        "rejected_position_jumps": pipeline.kin.rejected_total,
+        "occluded_boxes_corrected": pipeline.occlusion.corrected_total if pipeline.occlusion else 0,
         "per_class": summarize(records, min_dur),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

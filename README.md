@@ -52,15 +52,17 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # every autom
   **video** (NVIDIA). The demo camera is in a warehouse that was kept out of the training. It has not
   been tested on video from a real CCTV camera yet.
 - It accepts any video file, or a camera address (`--source rtsp://...`). A new camera needs one
-  setup step: at least four measured floor points (`configs/track.yaml`), so that pixels become meters.
+  setup step: at least four measured floor points, so that pixels become meters.
 - The forecast looks 3 seconds ahead. In the five dangerous meetings of the simulated scenarios the
   first alert came 1.9 to 3.7 s before the closest point.
 - "Near miss (video, staged)" is the demo clip with the forklift made to drive
   (`scripts/make_staged_video.py`), because no forklift moves in the original. Detection, tracking and
   forecast ran on the finished video: the alarm came **1.6 s** before the predicted collision. The
   person starts walking only 1.6 s before the alarm, so there was little to see earlier.
-- The dashboard plays recorded runs. On a laptop without a graphics card the full detector handles
-  about 7 frames per second (the small ONNX version 16), so live use needs a GPU or that version.
+- **Live camera:** `demo.ps1 live` watches a camera and shows it on the dashboard, see
+  [`docs/LIVE_CAMERA.md`](docs/LIVE_CAMERA.md). A laptop without a graphics card checks 6 to 9 pictures
+  per second (small ONNX detector). At about 4 per second the staged near miss got no early warning, so
+  below 5 the dashboard says that it is too slow.
 
 **Alerts on your phone (Telegram): [`docs/ALERTS.md`](docs/ALERTS.md).**
 

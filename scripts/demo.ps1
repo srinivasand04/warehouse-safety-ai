@@ -11,11 +11,13 @@ One command per thing to try. Works from the main folder and from a git worktree
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 test     # all automated tests
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 telegram # find your Telegram chat id
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 summary  # send the 24 h summary now
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 live     # watch a camera live (Ctrl+C stops)
+  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 snapshot # camera picture with a pixel grid
   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 down     # stop (data is kept)
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("up", "sim", "simall", "check", "camera", "staged", "test", "telegram", "summary", "down")]
+    [ValidateSet("up", "sim", "simall", "check", "camera", "staged", "test", "telegram", "summary", "live", "snapshot", "down")]
     [string]$Action,
     [Parameter(Position = 1)]
     [ValidateSet("near_miss", "two_people", "close_call", "dock_lane", "dock_lane_forklift",
@@ -124,6 +126,16 @@ switch ($Action) {
         # Telegram gives each message to one listener only. "up" starts the notifier again.
         Invoke-Step "Pause the notifier" { docker @compose stop notifier }
         Invoke-Step "Find your Telegram chat id" { & $python -m notify.setup --env-file $envFile }
+    }
+    "live" {
+        $env:DATA_DIR = $env:HOST_DATA_DIR
+        Write-Host "Watch http://localhost:8088, camera 'Live camera'. Ctrl+C stops."
+        & $python -m vision.live
+    }
+    "snapshot" {
+        $env:DATA_DIR = $env:HOST_DATA_DIR
+        Invoke-Step "One picture with a pixel grid" { & $python -m vision.live --snapshot }
+        Invoke-Item outputs\live\snapshot.jpg
     }
     "summary" {
         Invoke-Step "Send the summary" { docker @compose exec -T notifier python -m notify.main --summary }
