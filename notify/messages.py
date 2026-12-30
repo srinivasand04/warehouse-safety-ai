@@ -11,6 +11,11 @@ from notify.store import aware
 SIMULATED = ("Sim_", "Staged_")  # camera names of tests
 
 
+def is_test(i: IncidentRow) -> bool:
+    """Simulated, or a video played as a camera (run "test-..."): nobody is in danger."""
+    return i.camera_id.startswith(SIMULATED) or i.run_id.startswith("test-")
+
+
 def what(i: IncidentRow) -> str:
     if i.kind == "zone":
         return f"Person #{i.track_ids[-1]} is in {(i.zone or 'a danger zone').replace('_', ' ')}"
@@ -32,7 +37,7 @@ def _where(i: IncidentRow) -> str:
 
 def alert_text(i: IncidentRow, escalate_after_s: float, to_manager: bool = False) -> str:
     lines = []
-    if i.camera_id.startswith(SIMULATED):
+    if is_test(i):
         lines.append("🧪 TEST, simulated. Nobody is in danger.")
     if to_manager:
         lines.append(f"⚠️ Nobody answered for {_wait(escalate_after_s)}.")
@@ -52,7 +57,7 @@ def answered_text(text: str, i: IncidentRow) -> str:
 
 def summary_text(rows: list[IncidentRow], since: datetime, until: datetime) -> str:
     """Counts of real incidents; simulated ones are only mentioned."""
-    real = [r for r in rows if not r.camera_id.startswith(SIMULATED)]
+    real = [r for r in rows if not is_test(r)]
     tests = len(rows) - len(real)
     lines = [f"📋 Safety summary, {since:%d %b %H:%M} to {until:%d %b %H:%M}"]
     if real:

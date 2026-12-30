@@ -28,7 +28,7 @@ services:
     image: apache/kafka:3.9.1
     restart: unless-stopped
     ports:
-      - "${KAFKA_PORT:-9092}:9092"
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"   # this PC only
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"   # this PC only
     volumes:
       - redisdata:/data
     healthcheck:
@@ -83,6 +83,7 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       EVENT_BUS: kafka
       DATA_DIR: /data
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
     volumes:
       - "${HOST_DATA_DIR:-./data}/raw:/data/raw:ro"   # floor maps for the dashboard
       - "${HOST_DATA_DIR:-./data}/processed/demo:/data/processed/demo:ro"   # Play button

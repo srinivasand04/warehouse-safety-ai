@@ -7,6 +7,7 @@ const START_TIMEOUT_MS = 30_000; // a busy PC can need 10 s
 /** "Sim_NearMiss" -> "Near miss (simulated)", so nobody has to know the camera ids. */
 export function cameraLabel(id: string): string {
   if (id.startsWith("Staged_")) return `${cameraLabel(`Sim_${id.slice(7)}`).replace("(simulated)", "(video, staged)")}`;
+  if (id === "Live_Camera") return "Live camera";
   if (id.startsWith("Camera_")) return `${id.replace("_", " ")} (video)`;
   if (!id.startsWith("Sim_")) return id;
   const words = id.slice(4).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();

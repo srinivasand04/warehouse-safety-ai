@@ -21,7 +21,7 @@ import logging
 import math
 import time
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +34,7 @@ from api.events import AlertMessage, AlertSource, TrackFrame, TrackPoint
 from core.config import PROJECT_ROOT, get_settings, load_yaml
 from core.logging import setup_logging
 from core.power import use_full_speed
-from risk.engine import AlertEvent, AlertManager, RiskConfig, RiskEngine
+from risk.engine import AlertEvent, AlertManager, ObjectState, RiskConfig, RiskEngine
 from risk.zones import load_zones
 
 if TYPE_CHECKING:
@@ -99,7 +99,7 @@ def _r(v: float | None, nd: int = 3) -> float | None:
 
 
 def to_track_frame(
-    records: list[TrackRow],
+    records: Sequence[ObjectState],
     operators: set[int],
     camera_id: str,
     run_id: str,
@@ -173,6 +173,61 @@ def to_alert_message(
     )
 
 
+class EventBuilder:
+    """Rules + forecast for one run: the objects of a frame in, events out.
+
+    With a `monitor`, positions also carry the 3 s forecast and forecast alerts are added.
+    """
+
+    def __init__(
+        self,
+        engine: RiskEngine,
+        manager: AlertManager,
+        camera_id: str,
+        run_id: str,
+        monitor: ForecastMonitor | None = None,
+    ) -> None:
+        self.engine, self.manager, self.monitor = engine, manager, monitor
+        self.camera_id, self.run_id = camera_id, run_id
+
+    def step(
+        self, t: float, idx: int, records: Sequence[ObjectState], always: bool = False
+    ) -> list[AnyEvent]:
+        """always: also send a frame without objects (live: the floor is empty now)."""
+        engine, cam, run = self.engine, self.camera_id, self.run_id
+        hazards = engine.evaluate(records)
+        events: list[AnyEvent] = []
+        futures, early = {}, []
+        if self.monitor is not None:
+            futures, early = self.monitor.step(
+                t, idx, records, engine.last_active, engine.last_operators
+            )
+        if records:
+            events.append(to_track_frame(records, engine.last_operators, cam, run, futures))
+        elif always:
+            events.append(
+                TrackFrame(camera_id=cam, run_id=run, t=round(t, 3), frame=idx, objects=[])
+            )
+        positions = {r.track_id: (r.x_m, r.y_m) for r in records}
+        for e in early:
+            horizon = self.monitor.horizon_s if self.monitor else None
+            events.append(to_alert_message(e, idx, cam, run, positions, horizon))
+        for e in self.manager.update(t, idx, hazards):
+            events.append(to_alert_message(e, idx, cam, run, positions))
+        return events
+
+    def close(self, t: float, idx: int) -> list[AnyEvent]:
+        """End of the run: closes every open alert."""
+        cam, run = self.camera_id, self.run_id
+        out: list[AnyEvent] = [
+            to_alert_message(e, idx, cam, run, {}) for e in self.manager.flush(t)
+        ]
+        if self.monitor is not None:
+            horizon = self.monitor.horizon_s
+            out += [to_alert_message(e, idx, cam, run, {}, horizon) for e in self.monitor.flush(t)]
+        return out
+
+
 def iter_run(
     by_frame: dict[int, list[TrackRow]],
     engine: RiskEngine,
@@ -181,45 +236,18 @@ def iter_run(
     run_id: str,
     monitor: ForecastMonitor | None = None,
 ) -> Iterator[tuple[float, list[AnyEvent]]]:
-    """Yield (video time, events at that time) frame by frame, like `python -m risk.run`.
-
-    With a `monitor`, positions also carry the 3 s forecast and forecast alerts are added.
-    """
+    """Yield (video time, events at that time) frame by frame, like `python -m risk.run`."""
     if not by_frame:
         return
+    builder = EventBuilder(engine, manager, camera_id, run_id, monitor)
     frames = list(by_frame)
     stride = int(np.median(np.diff(frames))) if len(frames) > 1 else 1
     last_t = by_frame[frames[0]][0].t
     for idx in range(frames[0], frames[-1] + 1, stride):
         records = by_frame.get(idx, [])
-        t = records[0].t if records else last_t
-        last_t = t
-        hazards = engine.evaluate(records)
-        events: list[AnyEvent] = []
-        futures, early = {}, []
-        if monitor is not None:
-            futures, early = monitor.step(
-                t, idx, records, engine.last_active, engine.last_operators
-            )
-        if records:
-            events.append(
-                to_track_frame(records, engine.last_operators, camera_id, run_id, futures)
-            )
-        positions = {r.track_id: (r.x_m, r.y_m) for r in records}
-        for e in early:
-            events.append(to_alert_message(e, idx, camera_id, run_id, positions, monitor.horizon_s))
-        for e in manager.update(t, idx, hazards):
-            events.append(to_alert_message(e, idx, camera_id, run_id, positions))
-        yield t, events
-    closing = [
-        to_alert_message(e, frames[-1], camera_id, run_id, {}) for e in manager.flush(last_t)
-    ]
-    if monitor is not None:
-        closing += [
-            to_alert_message(e, frames[-1], camera_id, run_id, {}, monitor.horizon_s)
-            for e in monitor.flush(last_t)
-        ]
-    if closing:
+        last_t = records[0].t if records else last_t
+        yield last_t, builder.step(last_t, idx, records)
+    if closing := builder.close(last_t, frames[-1]):
         yield last_t, closing
 
 

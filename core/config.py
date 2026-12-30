@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     telegram_manager_chat_id: str = ""  # empty = the supervisor's chat
     telegram_api_url: str = "https://api.telegram.org"
 
+    dashboard_password: SecretStr = SecretStr("")  # empty = no login
+    camera_url: SecretStr = SecretStr("")  # may hold the camera's own password: never log it
+    api_url: str = "http://localhost:8000"  # where vision.live sends the pictures
+
     @property
     def data_path(self) -> Path:
         """Absolute data directory (relative paths resolve against the project root)."""

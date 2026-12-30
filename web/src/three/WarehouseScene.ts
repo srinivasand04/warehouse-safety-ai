@@ -248,7 +248,7 @@ export class WarehouseScene {
       plan.position.set(...toThree(w / 2 - c.offset_m[0], h / 2 - c.offset_m[1]));
       plan.receiveShadow = true;
       this.hall.add(plan);
-      new THREE.TextureLoader().load(
+      new THREE.TextureLoader().setCrossOrigin("use-credentials").load(
         imageUrl,
         (tex) => {
           if (!plan.parent?.parent) return tex.dispose(); // the camera changed meanwhile

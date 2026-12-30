@@ -114,6 +114,15 @@ class IncidentOut(BaseModel):
         return cls(**data, escalate_at=data["created_at"] + timedelta(seconds=escalate_after_s))
 
 
+class LoginIn(BaseModel):
+    password: str = Field(max_length=200)
+
+
+class SessionOut(BaseModel):
+    login_required: bool
+    logged_in: bool
+
+
 class Acknowledge(BaseModel):
     by: str = Field("Dashboard", min_length=1, max_length=100)
 

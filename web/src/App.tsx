@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, LOGIN_NEEDED } from "./api";
 import { AlertFeed } from "./components/AlertFeed";
 import { CameraFeed } from "./components/CameraFeed";
 import { FloorMap } from "./components/FloorMap";
@@ -20,6 +20,7 @@ import { alertsAt, useTimeline } from "./timeline";
 import { useAppCheck } from "./useAppCheck";
 import { useIncidents } from "./useIncidents";
 import { useLiveStream } from "./useLiveStream";
+import { useOnline } from "./useLivePicture";
 import { useThreatNotifier } from "./useThreatNotifier";
 
 // three.js is most of the download, so it is loaded only when the 3D view opens.
@@ -38,6 +39,16 @@ export default function App() {
   const [no3d, setNo3d] = useState(false);
   const [focus, setFocus] = useState<FocusRequest | null>(null);
 
+  const [loginRequired, setLoginRequired] = useState(false);
+  useEffect(() => {
+    api.session().then((s) => setLoginRequired(s.login_required)).catch(() => undefined);
+  }, []);
+  const logout = () =>
+    api
+      .logout()
+      .then(() => window.dispatchEvent(new Event(LOGIN_NEEDED)))
+      .catch((e) => console.warn("logout", e));
+
   useEffect(() => {
     api.cameras().then(setCameras).catch((e) => console.warn("cameras", e));
   }, []);
@@ -45,7 +56,9 @@ export default function App() {
   // One camera on screen: the chosen one, else the one sending now, else the first configured.
   const activeId = cameraId || latestCamera(live.frames) || cameras[0]?.camera_id || "";
   const camera = cameras.find((c) => c.camera_id === activeId) ?? null;
-  const hasVideo = camera?.has_video ?? false;
+  const hasVideo = (camera?.has_video || camera?.live) ?? false;
+  const newest = live.frames[activeId] ?? null;
+  const { online, fps } = useOnline(camera, newest);
   const wanted = mode ?? (hasVideo ? "video" : "3d");
   const view = wanted === "video" && !hasVideo ? "3d" : wanted;
   const shown = view === "3d" && no3d ? "2d" : view;
@@ -72,7 +85,7 @@ export default function App() {
   const check = useAppCheck(cameras, live, showCamera);
 
   const { incidents, acknowledge } = useIncidents(activeId, refreshKey);
-  const timeline = useTimeline(live.frames[activeId] ?? null);
+  const timeline = useTimeline(newest);
   const { frame } = timeline;
   const openHere = useMemo(
     () => Object.values(live.openAlerts).filter((a) => !activeId || a.camera_id === activeId),
@@ -132,7 +145,7 @@ export default function App() {
           <PlayPanel
             key={activeId}
             camera={camera}
-            frame={live.frames[activeId] ?? null}
+            frame={newest}
             onPlay={() => {
               setCameraId(activeId); // stay on this one while it plays
               timeline.goLive();
@@ -172,6 +185,7 @@ export default function App() {
           >
             Desktop pop-up{notifier.desktop === "blocked" && " (blocked)"}
           </button>
+          {loginRequired && <button onClick={() => void logout()}>Log out</button>}
         </span>
       </nav>
       {checking && (
@@ -186,7 +200,12 @@ export default function App() {
       )}
       <main className="grid">
         <section className="panel stage">
-          <LeadTime warning={warning} seen={frame !== null} />
+          <LeadTime warning={warning} seen={frame !== null} online={online || !timeline.live} fps={fps} />
+          {camera?.live && newest?.run_id.startsWith("test-") && (
+            <p className="expected" role="note">
+              <strong>Test:</strong> a video plays as if it were the camera. Set CAMERA_URL in .env for a real one.
+            </p>
+          )}
           {camera?.expected && (
             <p className="expected" role="note">
               <strong>What should happen:</strong> {camera.expected}

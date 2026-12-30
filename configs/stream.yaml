@@ -28,6 +28,14 @@ api:                               # python -m api.main
   cors_origins: ["http://localhost:5173", "http://127.0.0.1:5173",
                  "http://localhost:8088"]   # Vite dev server, dashboard container
 
+live:                              # python -m vision.live (demo.ps1 live)
+  detector:                        # overrides of `detector` in configs/track.yaml. With a graphics
+    weights: runs/detect/safefloor_v4/weights/best_416.onnx   # card use best.pt and 640
+    imgsz: 416                     # small = fast: 6 to 9 pictures/s on a laptop, 94% of the boxes
+  expected_fps: 9                  # pictures checked per second on this PC (for the tracker)
+  max_fps: 15                      # no need to check more
+  jpeg_quality: 75                 # pictures for the dashboard
+
 # Floor maps for the dashboard. Paths are under DATA_DIR (see .env); a missing file = grid only.
 cameras:
   # Real video, but the forklift was made to drive (scripts/make_staged_video.py). Detection,
@@ -51,6 +59,21 @@ cameras:
     view_bounds_m: [-9.5, 9.0, -15.0, 10.5]  # x_min, x_max, y_min, y_max: area the camera sees
     risk_config: configs/risk.yaml           # danger zones drawn on the map
     expected_alerts: []
+  # Your own camera (docs/LIVE_CAMERA.md). Until CAMERA_URL is set, the staged clip plays the camera.
+  Live_Camera:
+    live: true
+    source: processed/staged/Staged_NearMiss.mp4
+    sensor_id: Camera_0025
+    calibration: raw/smartspaces/Warehouse_001/calibration.json
+    floor_map: raw/smartspaces/Warehouse_001/map.png
+    view_bounds_m: [-9.5, 9.0, -15.0, 10.5]
+    risk_config: configs/risk.yaml
+    # For your own camera, delete the three lines sensor_id, calibration and floor_map, and add:
+    # floor_points:                # at least 4 points on the floor
+    #   - {pixel: [412, 980], meters: [0, 0]}
+    #   - {pixel: [1510, 965], meters: [6, 0]}
+    #   - {pixel: [1180, 610], meters: [6, 10]}
+    #   - {pixel: [690, 615], meters: [0, 10]}
   # Simulated test scenarios (scripts/make_scenario.py), not video. `expected` is shown on screen.
   Sim_NearMiss: &sim
     sensor_id: Camera_0025
